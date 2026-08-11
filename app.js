@@ -17,7 +17,18 @@ function normalizeRole(r){return String(r||"membro").toLowerCase()}
 function isOwner(){return current&&normalizeRole(current.role)==="dono"}
 function isTrainer(){return current&&["treinador","dono"].includes(normalizeRole(current.role))}
 function ensureOwner(){let u=db.users.find(x=>x.email===OWNER_EMAIL);if(u){u.role="dono";u.level=Math.max(100,Number(u.level)||1);save()}return u}
-function init(){ensureOwner();bind();current?showApp():showAuth()}
+function normalizeUsers(){
+ let changed=false;
+ db.users.forEach(u=>{
+   if(!u.createdAt){u.createdAt=new Date().toISOString();changed=true}
+   if(!Number.isFinite(Number(u.loginCount))) {u.loginCount=0;changed=true}
+   if(u.lastLogin===undefined){u.lastLogin=null;changed=true}
+   if(!u.role){u.role="membro";changed=true}
+   if(!u.level){u.level=1;changed=true}
+ });
+ if(changed)save();
+}
+function init(){ensureOwner();normalizeUsers();bind();current?showApp():showAuth()}
 function bind(){
  document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
  $("loginForm").onsubmit=e=>{e.preventDefault();login()};$("registerForm").onsubmit=e=>{e.preventDefault();register()};
@@ -27,8 +38,8 @@ function bind(){
  $("editExamForm").onsubmit=e=>{e.preventDefault();saveEditedExam()};$("cancelEditBtn").onclick=()=>cancelEdit();
 }
 function switchTab(t){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===t));$("loginForm").classList.toggle("hidden",t!=="login");$("registerForm").classList.toggle("hidden",t!=="register")}
-function register(){let name=$("regName").value.trim(),email=$("regEmail").value.trim().toLowerCase(),pass=$("regPass").value;if(db.users.some(u=>u.email===email))return msg("registerMsg","E-mail já cadastrado.");let u={id:crypto.randomUUID(),name,email,pass,level:1,role:"membro"};db.users.push(u);save();current={...u};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}
-function login(){let id=$("loginUser").value.trim().toLowerCase(),pass=$("loginPass").value,u=db.users.find(x=>(x.email.toLowerCase()===id||x.name.toLowerCase()===id)&&x.pass===pass);if(id===OWNER_EMAIL&&!u){u={id:crypto.randomUUID(),name:"Dono Principal",email:OWNER_EMAIL,pass,level:100,role:"dono"};db.users.push(u);save()}if(!u)return msg("loginMsg","Usuário/e-mail ou senha incorretos.");if(u.email===OWNER_EMAIL){u.role="dono";u.level=100;save()}current={...u};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}
+function register(){let name=$("regName").value.trim(),email=$("regEmail").value.trim().toLowerCase(),pass=$("regPass").value;if(db.users.some(u=>u.email===email))return msg("registerMsg","E-mail já cadastrado.");let u={id:crypto.randomUUID(),name,email,pass,level:1,role:"membro",createdAt:new Date().toISOString(),lastLogin:new Date().toISOString(),loginCount:1};db.users.push(u);save();current={...u};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}
+function login(){let id=$("loginUser").value.trim().toLowerCase(),pass=$("loginPass").value,u=db.users.find(x=>(x.email.toLowerCase()===id||x.name.toLowerCase()===id)&&x.pass===pass);if(id===OWNER_EMAIL&&!u){u={id:crypto.randomUUID(),name:"Dono Principal",email:OWNER_EMAIL,pass,level:100,role:"dono"};db.users.push(u);save()}if(!u)return msg("loginMsg","Usuário/e-mail ou senha incorretos.");if(u.email===OWNER_EMAIL){u.role="dono";u.level=100}u.lastLogin=new Date().toISOString();u.loginCount=Number(u.loginCount||0)+1;save();current={...u};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}
 function logout(){current=null;localStorage.removeItem(SESSION);showAuth()}
 function msg(id,t){$(id).textContent=t}
 function showAuth(){$("authView").classList.remove("hidden");$("appView").classList.add("hidden");$("logoutBtn").classList.add("hidden")}
@@ -172,10 +183,14 @@ function deleteExamWithResults(examId){
 }
 function renderUsers(){
  if(!isTrainer())return;
- const selectable=db.users.filter(u=>u.email!==OWNER_EMAIL);
- $("promoteUser").innerHTML=selectable.length?selectable.map(u=>`<option value="${u.id}">${esc(u.name)} — ${esc(u.email)} — ${normalizeRole(u.role)}</option>`).join(""):"<option value=''>Nenhum membro cadastrado</option>";
+ const users=[...db.users].sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ $("promoteUser").innerHTML=users.length?users.map(u=>`<option value="${u.id}">${esc(u.name)} — ${esc(u.email)} — ${normalizeRole(u.role)}</option>`).join(""):"<option value=''>Nenhuma conta cadastrada</option>";
  $("promoteRole").innerHTML=isOwner()?`<option value="membro">Membro</option><option value="treinador">Treinador</option><option value="dono">Dono</option>`:`<option value="treinador">Treinador</option>`;
- $("userList").innerHTML=db.users.map(u=>`<div class="user-row"><span>${esc(u.name)} (${esc(u.email)})</span><b>${normalizeRole(u.role).toUpperCase()}</b></div>`).join("");
+ $("accountCount").textContent=`${users.length} conta(s) identificada(s)`;
+ $("userList").innerHTML=users.map(u=>{
+   const loginText=u.lastLogin?`Último login: ${new Date(u.lastLogin).toLocaleString("pt-BR")} · ${Number(u.loginCount||0)} login(s)`:"Ainda não fez login";
+   return `<div class="user-row"><div class="user-meta"><strong>${esc(u.name)}</strong><span class="user-email">${esc(u.email)}</span><span class="user-login">${loginText} · Level ${Number(u.level||1)}</span></div><b class="user-role">${normalizeRole(u.role).toUpperCase()}</b></div>`;
+ }).join("");
 }
 function promote(){
  if(!isTrainer())return;
