@@ -32,7 +32,7 @@ function login(){let id=$("loginUser").value.trim().toLowerCase(),pass=$("loginP
 function logout(){current=null;localStorage.removeItem(SESSION);showAuth()}
 function msg(id,t){$(id).textContent=t}
 function showAuth(){$("authView").classList.remove("hidden");$("appView").classList.add("hidden");$("logoutBtn").classList.add("hidden")}
-function showApp(){$("authView").classList.add("hidden");$("appView").classList.remove("hidden");$("logoutBtn").classList.remove("hidden");$("sessionInfo").textContent=current.name;$("welcome").textContent=`Olá, ${current.name}`;$("roleValue").textContent=normalizeRole(current.role).toUpperCase();$("levelValue").textContent=current.level;renderExams();$("staffPanel").classList.toggle("hidden",!isTrainer());$("promotionPanel").classList.toggle("hidden",!isOwner());if(isTrainer()){renderAdmin();renderQuestionBuilder("questionBuilder",Array.from({length:10},(_,i)=>defaultQuestion(i+1)));$("resultsPanel").classList.remove("hidden");renderAllResults()}else $("resultsPanel").classList.add("hidden");if(isOwner())renderUsers()}
+function showApp(){$("authView").classList.add("hidden");$("appView").classList.remove("hidden");$("logoutBtn").classList.remove("hidden");$("sessionInfo").textContent=current.name;$("welcome").textContent=`Olá, ${current.name}`;$("roleValue").textContent=normalizeRole(current.role).toUpperCase();$("levelValue").textContent=current.level;renderExams();$("staffPanel").classList.toggle("hidden",!isTrainer());$("promotionPanel").classList.toggle("hidden",!isTrainer());if(isTrainer()){renderAdmin();renderQuestionBuilder("questionBuilder",Array.from({length:10},(_,i)=>defaultQuestion(i+1)));$("resultsPanel").classList.remove("hidden");renderAllResults();renderUsers()}else $("resultsPanel").classList.add("hidden")}
 function hasCompleted(examId){
  return !!db.results.find(r=>r.userId===current.id&&r.examId===examId);
 }
@@ -154,23 +154,36 @@ function saveEditedExam(){
 function deleteExam(id){if(!isTrainer()||!confirm("Excluir esta prova?"))return;db.exams=db.exams.filter(e=>e.id!==id);save();renderExams();renderAdmin()}
 function renderAllResults(){
  if(!isTrainer())return;
- const rows=db.results.map(r=>{
-   const u=db.users.find(x=>x.id===r.userId),e=db.exams.find(x=>x.id===r.examId);
-   return {r,u,e};
- }).sort((a,b)=>String(b.r.date).localeCompare(String(a.r.date)));
+ const rows=db.results.map(r=>({r,u:db.users.find(x=>x.id===r.userId),e:db.exams.find(x=>x.id===r.examId)}));
  if(!rows.length){$("allResults").innerHTML="<p class='hint'>Nenhum resultado registrado ainda.</p>";return}
- $("allResults").innerHTML=`<div class="result-filter"><label>Filtrar por prova<select id="resultExamFilter"><option value="">Todas as provas</option>${db.exams.map(e=>`<option value="${e.id}">${esc(e.title)}</option>`).join("")}</select></label></div>
- <div style="overflow:auto"><table class="results-table"><thead><tr><th>Membro</th><th>Prova</th><th>Level</th><th>Acertos</th><th>Erros</th><th>Pontos</th><th>Data</th></tr></thead><tbody id="resultsBody"></tbody></table></div>`;
- const filter=$("resultExamFilter");filter.onchange=()=>renderResultsRows(filter.value);renderResultsRows("");
+ $("allResults").innerHTML=`<div class="result-filter"><label>Filtrar por prova<select id="resultExamFilter"><option value="">Todas as provas</option>${db.exams.map(e=>`<option value="${e.id}">${esc(e.title)}</option>`).join("")}</select></label></div><div style="overflow:auto"><table class="results-table"><thead><tr><th>Membro</th><th>Prova</th><th>Level</th><th>Acertos</th><th>Erros</th><th>Pontos</th><th>Data</th><th>Ação</th></tr></thead><tbody id="resultsBody"></tbody></table></div>`;
+ $("resultExamFilter").onchange=()=>renderResultsRows($("resultExamFilter").value);renderResultsRows("");
 }
 function renderResultsRows(filterId){
  if(!isTrainer())return;
- const rows=db.results.map(r=>({r,u:db.users.find(x=>x.id===r.userId),e:db.exams.find(x=>x.id===r.examId)}))
-   .filter(x=>!filterId||x.r.examId===filterId)
-   .sort((a,b)=>String(b.r.date).localeCompare(String(a.r.date)));
- $("resultsBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.u?.name||"Usuário removido")}</td><td>${esc(x.e?.title||"Prova removida")}</td><td>${x.e?.level??"-"}</td><td class="result-good">${x.r.correct}</td><td class="result-bad">${x.r.errors}</td><td>${x.r.score}</td><td>${new Date(x.r.date).toLocaleString("pt-BR")}</td></tr>`).join("")||`<tr><td colspan="7">Nenhum resultado para este filtro.</td></tr>`;
+ const rows=db.results.map(r=>({r,u:db.users.find(x=>x.id===r.userId),e:db.exams.find(x=>x.id===r.examId)})).filter(x=>!filterId||x.r.examId===filterId).sort((a,b)=>String(b.r.date).localeCompare(String(a.r.date)));
+ $("resultsBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.u?.name||"Usuário removido")}</td><td>${esc(x.e?.title||"Prova removida")}</td><td>${x.e?.level??"-"}</td><td class="result-good">${x.r.correct}</td><td class="result-bad">${x.r.errors}</td><td>${x.r.score}</td><td>${new Date(x.r.date).toLocaleString("pt-BR")}</td><td><button class="ghost danger" onclick="deleteExamWithResults('${x.r.examId}')">Apagar prova</button></td></tr>`).join("")||`<tr><td colspan="8">Nenhum resultado para este filtro.</td></tr>`;
 }
-function renderUsers(){let selectable=db.users.filter(u=>u.email!==OWNER_EMAIL);$("promoteUser").innerHTML=selectable.map(u=>`<option value="${u.id}">${esc(u.name)} — ${esc(u.email)} — ${normalizeRole(u.role)}</option>`).join("");$("userList").innerHTML=db.users.map(u=>`<div class="user-row"><span>${esc(u.name)} (${esc(u.email)})</span><b>${normalizeRole(u.role).toUpperCase()}</b></div>`).join("")}
-function promote(){if(!isOwner())return;let u=db.users.find(x=>x.id===$("promoteUser").value),r=$("promoteRole").value;if(!u)return;if(u.email===OWNER_EMAIL&&r!=="dono")return msg("promotionMsg","O dono principal não pode perder o cargo.");u.role=r;if(r==="dono")u.level=100;save();if(current.id===u.id)current={...u};renderUsers();msg("promotionMsg",`Cargo de ${u.name} alterado para ${r}.`)}
+function deleteExamWithResults(examId){
+ if(!isTrainer())return;
+ const e=db.exams.find(x=>x.id===examId);if(!e)return;
+ if(!confirm(`Apagar a prova "${e.title}" e todos os resultados dela?`))return;
+ db.exams=db.exams.filter(x=>x.id!==examId);db.results=db.results.filter(x=>x.examId!==examId);save();renderExams();renderAdmin();renderAllResults();
+}
+function renderUsers(){
+ if(!isTrainer())return;
+ const selectable=db.users.filter(u=>u.email!==OWNER_EMAIL);
+ $("promoteUser").innerHTML=selectable.length?selectable.map(u=>`<option value="${u.id}">${esc(u.name)} — ${esc(u.email)} — ${normalizeRole(u.role)}</option>`).join(""):"<option value=''>Nenhum membro cadastrado</option>";
+ $("promoteRole").innerHTML=isOwner()?`<option value="membro">Membro</option><option value="treinador">Treinador</option><option value="dono">Dono</option>`:`<option value="treinador">Treinador</option>`;
+ $("userList").innerHTML=db.users.map(u=>`<div class="user-row"><span>${esc(u.name)} (${esc(u.email)})</span><b>${normalizeRole(u.role).toUpperCase()}</b></div>`).join("");
+}
+function promote(){
+ if(!isTrainer())return;
+ const u=db.users.find(x=>x.id===$("promoteUser").value),r=$("promoteRole").value;if(!u)return;
+ if(u.email===OWNER_EMAIL)return msg("promotionMsg","O Dono Principal não pode ter o cargo alterado.");
+ if(!isOwner()&&r!=="treinador")return msg("promotionMsg","Treinador só pode dar o cargo de Treinador.");
+ if(!isOwner()&&normalizeRole(u.role)==="dono")return msg("promotionMsg","Treinador não pode alterar um Dono.");
+ u.role=r;if(r==="dono")u.level=100;save();renderUsers();msg("promotionMsg",`Cargo de ${u.name} alterado para ${r}.`);
+}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]))}
 init();

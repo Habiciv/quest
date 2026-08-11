@@ -4,3 +4,4 @@
 
 .exam-status{display:inline-block;margin:6px 0;padding:6px 9px;border-radius:8px;background:#241407;color:#e9c15b;font-size:12px}.result-note{margin-top:16px;padding:12px;border:1px solid #503819;border-radius:10px;color:#d9c8a5}.exam-card .edit-actions{margin-top:10px}
 .results-table{width:100%;border-collapse:collapse;margin-top:15px}.results-table th,.results-table td{border-bottom:1px solid #4a3017;padding:11px;text-align:left;font-size:13px}.results-table th{color:#e7bd58}.result-filter{max-width:420px}.result-good{color:#7edb91}.result-bad{color:#f08b7e}
+.danger{border-color:#7a2d20!important;color:#ffb0a6!important}.results-table th,.results-table td{vertical-align:middle}
