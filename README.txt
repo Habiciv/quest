@@ -12,6 +12,7 @@ REGISTRO DE CONTAS:
 - Ao abrir o sistema, as contas existentes recebem automaticamente o cargo MEMBRO caso não tenham cargo (backfill). Cargos inválidos também são convertidos para MEMBRO.
 - Todo login é registrado separadamente, com data/hora do último login, contador de logins e um evento na tabela central `member_events`.
 - A aba Gestão de Cargos mostra o contador central de membros, a data de cadastro e o último login de cada conta, inclusive contas que ainda não fizeram login.
+- As áreas de gestão usam uma sessão protegida do servidor. Fechar a sessão impede novas alterações de cargo até que a pessoa faça login novamente.
 - Treinador e Dono podem selecionar qualquer conta da lista para aplicar cargo, respeitando as permissões:
   * Treinador -> somente Treinador.
   * Dono -> Membro, Treinador ou Dono.
