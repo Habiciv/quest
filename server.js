@@ -8,12 +8,18 @@ sql.exec(`CREATE TABLE IF NOT EXISTS users (
  role TEXT NOT NULL DEFAULT 'membro', level INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL, last_login TEXT, login_count INTEGER NOT NULL DEFAULT 0
 )`);
+// Mantém uma trilha centralizada dos eventos de conta sem guardar senhas em texto puro.
+sql.exec(`CREATE TABLE IF NOT EXISTS member_events (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('cadastro','login')),
+ occurred_at TEXT NOT NULL
+)`);
 const json=(res,status,value)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8"});res.end(JSON.stringify(value))};
 const hash=pass=>crypto.scryptSync(pass,"rng-provas-password-v1",64).toString("hex");
 const clean=row=>row&&({id:row.id,name:row.name,email:row.email,role:row.role,level:row.level,createdAt:row.created_at,lastLogin:row.last_login,loginCount:row.login_count});
 const role=r=>["membro","treinador","dono"].includes(String(r).toLowerCase())?String(r).toLowerCase():"membro";
 const userById=id=>sql.prepare("SELECT * FROM users WHERE id=?").get(id);
 const userByEmail=email=>sql.prepare("SELECT * FROM users WHERE lower(email)=lower(?)").get(email);
+const recordMemberEvent=(userId,eventType,occurredAt=new Date().toISOString())=>sql.prepare("INSERT INTO member_events (id,user_id,event_type,occurred_at) VALUES (?,?,?,?)").run(crypto.randomUUID(),userId,eventType,occurredAt);
 function body(req){return new Promise((resolve,reject)=>{let text="";req.on("data",c=>{text+=c;if(text.length>1e6)req.destroy()});req.on("end",()=>{try{resolve(text?JSON.parse(text):{})}catch{reject()}})})}
 function saveUser({id=crypto.randomUUID(),name,email,pass,level=1,role:requested="membro",createdAt=new Date().toISOString(),lastLogin=null,loginCount=0}){
  const owner=String(email).toLowerCase()===OWNER_EMAIL,existing=userByEmail(email),userRole=owner?"dono":role(requested);
@@ -27,13 +33,15 @@ async function api(req,res,url){
    const name=String(data.name||"").trim(),email=String(data.email||"").trim().toLowerCase(),pass=String(data.pass||"");
    if(!name||!/^\S+@\S+\.\S+$/.test(email)||pass.length<4)return json(res,400,{error:"Preencha nome, e-mail e senha válida."});
    if(userByEmail(email))return json(res,409,{error:"E-mail já cadastrado."});
-   return json(res,201,{user:saveUser({name,email,pass,lastLogin:new Date().toISOString(),loginCount:1})});
+   // Cadastro e login são eventos diferentes: uma conta nova começa sem acesso registrado.
+   const user=saveUser({name,email,pass});recordMemberEvent(user.id,"cadastro");
+   return json(res,201,{user});
  }
  if(req.method==="POST"&&url.pathname==="/api/auth/login"){
    const login=String(data.login||"").trim(),pass=String(data.pass||"");
    const row=sql.prepare("SELECT * FROM users WHERE lower(email)=lower(?) OR lower(name)=lower(?) LIMIT 1").get(login,login);
    if(!row||!crypto.timingSafeEqual(Buffer.from(row.password_hash,"hex"),Buffer.from(hash(pass),"hex")))return json(res,401,{error:"Usuário/e-mail ou senha incorretos."});
-   const now=new Date().toISOString();sql.prepare("UPDATE users SET last_login=?, login_count=login_count+1 WHERE id=?").run(now,row.id);
+   const now=new Date().toISOString();sql.prepare("UPDATE users SET last_login=?, login_count=login_count+1 WHERE id=?").run(now,row.id);recordMemberEvent(row.id,"login",now);
    return json(res,200,{user:clean(userById(row.id))});
  }
  if(req.method==="POST"&&url.pathname==="/api/users/import"){
@@ -44,7 +52,9 @@ async function api(req,res,url){
  }
  if(req.method==="GET"&&url.pathname==="/api/users"){
    const actor=userById(url.searchParams.get("actorId"));if(!actor||!["treinador","dono"].includes(actor.role))return json(res,403,{error:"Acesso restrito."});
-   const rows=sql.prepare("SELECT * FROM users ORDER BY name COLLATE NOCASE").all().map(clean);return json(res,200,{users:rows});
+   const rows=sql.prepare("SELECT * FROM users ORDER BY name COLLATE NOCASE").all().map(clean);
+   const summary=sql.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN last_login IS NOT NULL THEN 1 ELSE 0 END) AS logged_in FROM users").get();
+   return json(res,200,{users:rows,summary:{total:Number(summary.total)||0,loggedIn:Number(summary.logged_in)||0}});
  }
  const match=url.pathname.match(/^\/api\/users\/([^/]+)\/role$/);
  if(req.method==="PUT"&&match){

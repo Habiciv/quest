@@ -8,10 +8,10 @@ INICIAR O SISTEMA:
 O arquivo rng-provas.db é criado automaticamente na pasta do projeto. Ele centraliza nomes, e-mails, logins e cargos. Para que pessoas em dispositivos diferentes usem o mesmo banco, publique esta pasta em uma hospedagem que suporte Node.js e defina a porta disponibilizada pela hospedagem.
 
 REGISTRO DE CONTAS:
-- Toda conta criada no cadastro é registrada com nome e e-mail.
+- Toda conta criada no cadastro é registrada centralmente com nome, e-mail e data/hora de cadastro.
 - Ao abrir o sistema, as contas existentes recebem automaticamente o cargo MEMBRO caso não tenham cargo (backfill). Cargos inválidos também são convertidos para MEMBRO.
-- Todo login é registrado com data/hora do último login e contador de logins.
-- A aba Gestão de Cargos mostra todas as contas identificadas, mesmo que ainda não tenham feito login depois do cadastro.
+- Todo login é registrado separadamente, com data/hora do último login, contador de logins e um evento na tabela central `member_events`.
+- A aba Gestão de Cargos mostra o contador central de membros, a data de cadastro e o último login de cada conta, inclusive contas que ainda não fizeram login.
 - Treinador e Dono podem selecionar qualquer conta da lista para aplicar cargo, respeitando as permissões:
   * Treinador -> somente Treinador.
   * Dono -> Membro, Treinador ou Dono.

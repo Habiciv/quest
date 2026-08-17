@@ -232,15 +232,16 @@ function renderResultsRows(filterId){
 function deleteExamWithResults(examId){removeExamAndResults(examId)}
 async function renderUsers(){
  if(!isTrainer())return;
- let users;
- try{users=(await api(`/users?actorId=${encodeURIComponent(current.id)}`)).users;users.forEach(user=>{const i=db.users.findIndex(u=>u.id===user.id||String(u.email||"").toLowerCase()===user.email);if(i>=0)db.users[i]={...db.users[i],...user};else db.users.push(user)});save()}catch(e){msg("promotionMsg",e.message);return}
+ let users,summary;
+ try{const response=await api(`/users?actorId=${encodeURIComponent(current.id)}`);users=response.users;summary=response.summary;users.forEach(user=>{const i=db.users.findIndex(u=>u.id===user.id||String(u.email||"").toLowerCase()===user.email);if(i>=0)db.users[i]={...db.users[i],...user};else db.users.push(user)});save()}catch(e){msg("promotionMsg",e.message);return}
  $("promoteUser").innerHTML=users.length?users.map(u=>`<option value="${u.id}">${esc(u.name)} — ${esc(u.email)} — ${normalizeRole(u.role)}</option>`).join(""):"<option value=''>Nenhuma conta cadastrada</option>";
  $("promoteRole").innerHTML=isOwner()?`<option value="membro">Membro</option><option value="treinador">Treinador</option><option value="dono">Dono</option>`:`<option value="treinador">Treinador</option>`;
- const loggedIn=users.filter(u=>u.lastLogin).length;
- $("accountCount").textContent=`${users.length} pessoa(s) cadastrada(s) · ${loggedIn} já acessou/acessaram`;
+ const total=Number(summary?.total);const loggedIn=Number(summary?.loggedIn);
+ $("accountCount").textContent=`${Number.isFinite(total)?total:users.length} pessoa(s) cadastrada(s) · ${Number.isFinite(loggedIn)?loggedIn:users.filter(u=>u.lastLogin).length} já fez/fizeram login`;
  $("userList").innerHTML=users.map(u=>{
+   const registrationText=`Cadastro: ${new Date(u.createdAt).toLocaleString("pt-BR")}`;
    const loginText=u.lastLogin?`Último login: ${new Date(u.lastLogin).toLocaleString("pt-BR")} · ${Number(u.loginCount||0)} login(s)`:"Ainda não fez login";
-   return `<div class="user-row"><div class="user-meta"><strong>${esc(u.name)}</strong><span class="user-email">${esc(u.email)}</span><span class="user-login">${loginText} · Level ${Number(u.level||1)}</span></div><b class="user-role">${normalizeRole(u.role).toUpperCase()}</b></div>`;
+   return `<div class="user-row"><div class="user-meta"><strong>${esc(u.name)}</strong><span class="user-email">${esc(u.email)}</span><span class="user-login">${registrationText} · ${loginText} · Level ${Number(u.level||1)}</span></div><b class="user-role">${normalizeRole(u.role).toUpperCase()}</b></div>`;
  }).join("");
 }
 async function promote(){
