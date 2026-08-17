@@ -25,7 +25,7 @@ function loadDatabase(){
    results:Array.isArray(data.results)?data.results:[]
  };
 }
-let db=loadDatabase(),current=readJSON(SESSION),currentExam=null,answers=[],qIndex=0,userRefreshTimer=null;
+let db=loadDatabase(),current=readJSON(SESSION),currentExam=null,answers=[],qIndex=0,userRefreshTimer=null,examRefreshTimer=null;
 function save(){localStorage.setItem(STORE,JSON.stringify(db))}
 function normalizeRole(r){const role=String(r||"membro").toLowerCase();return ROLES.includes(role)?role:"membro"}
 function roleLabel(r){return normalizeRole(r).toUpperCase()}
@@ -60,6 +60,13 @@ async function importLocalUsers(){
  const legacyUsers=db.users.map(u=>({...u,pass:u.pass||u.password||u.senha})).filter(u=>u.name&&u.email&&u.pass);
  await api("/users/import","POST",{users:legacyUsers});
 }
+async function importLocalExams(){
+ if(isTrainer())await api("/exams/import","POST",{exams:db.exams,results:db.results});
+}
+async function refreshExamsFromServer(render=true){
+ const {exams,results}=await api("/exams");db.exams=exams;db.results=results;save();
+ if(render&&current){renderExams();if(isTrainer()){renderAdmin();renderAllResults()}}
+}
 function syncUser(user){
  const i=db.users.findIndex(u=>u.id===user.id||String(u.email||"").toLowerCase()===String(user.email||"").toLowerCase());
  if(i>=0)db.users[i]={...db.users[i],...user};else db.users.push(user);
@@ -72,6 +79,7 @@ async function init(){
  normalizeUsers();bind();
  try{await importLocalUsers()}catch{console.warn("Banco indisponível. Inicie o servidor para usar cadastros centralizados.")}
  try{await restoreSession()}catch{current=null;localStorage.removeItem(SESSION)}
+ if(current){try{await importLocalExams();await refreshExamsFromServer(false)}catch{console.warn("Não foi possível sincronizar as provas agora.")}}
  current?showApp():showAuth()
 }
 function bind(){
@@ -85,19 +93,21 @@ function bind(){
 function switchTab(t){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===t));$("loginForm").classList.toggle("hidden",t!=="login");$("registerForm").classList.toggle("hidden",t!=="register")}
 async function register(){
  const name=$("regName").value.trim(),email=$("regEmail").value.trim().toLowerCase(),pass=$("regPass").value;
- try{const {user}=await api("/auth/register","POST",{name,email,pass});syncUser(user);$("registerForm").reset();msg("registerMsg","");showApp()}catch(e){msg("registerMsg",e.message)}
+ try{const {user}=await api("/auth/register","POST",{name,email,pass});syncUser(user);await refreshExamsFromServer(false);$("registerForm").reset();msg("registerMsg","");showApp()}catch(e){msg("registerMsg",e.message)}
 }
 async function login(){
  const login=$("loginUser").value.trim(),pass=$("loginPass").value;
- try{const {user}=await api("/auth/login","POST",{login,pass});syncUser(user);$("loginForm").reset();msg("loginMsg","");showApp()}catch(e){msg("loginMsg",e.message)}
+ try{const {user}=await api("/auth/login","POST",{login,pass});syncUser(user);await importLocalExams();await refreshExamsFromServer(false);$("loginForm").reset();msg("loginMsg","");showApp()}catch(e){msg("loginMsg",e.message)}
 }
 async function logout(){try{await api("/auth/logout","POST")}catch{}current=null;localStorage.removeItem(SESSION);showAuth()}
 function msg(id,t){$(id).textContent=t}
 function stopMemberRefresh(){if(userRefreshTimer){clearInterval(userRefreshTimer);userRefreshTimer=null}}
 function startMemberRefresh(){if(userRefreshTimer)return;userRefreshTimer=setInterval(()=>{if(isTrainer())renderUsers()},15000)}
-function showAuth(){stopMemberRefresh();$("authView").classList.remove("hidden");$("appView").classList.add("hidden");$("logoutBtn").classList.add("hidden")}
-function showApp(){$("authView").classList.add("hidden");$("appView").classList.remove("hidden");$("logoutBtn").classList.remove("hidden");$("sessionInfo").textContent=current.name;$("welcome").textContent=`Olá, ${current.name}`;$("roleValue").textContent=normalizeRole(current.role).toUpperCase();$("levelValue").textContent=current.level;renderExams();$("staffPanel").classList.toggle("hidden",!isTrainer());$("promotionPanel").classList.toggle("hidden",!isTrainer());if(isTrainer()){renderAdmin();renderQuestionBuilder("questionBuilder",Array.from({length:10},(_,i)=>defaultQuestion(i+1)));$("resultsPanel").classList.remove("hidden");$("passwordResetField").classList.toggle("hidden",!isOwner());$("resetPasswordBtn").classList.toggle("hidden",!isOwner());renderAllResults();renderUsers();startMemberRefresh()}else{$("resultsPanel").classList.add("hidden");stopMemberRefresh()}}
-window.addEventListener("focus",()=>{if(isTrainer())renderUsers()});
+function stopExamRefresh(){if(examRefreshTimer){clearInterval(examRefreshTimer);examRefreshTimer=null}}
+function startExamRefresh(){if(examRefreshTimer)return;examRefreshTimer=setInterval(()=>{refreshExamsFromServer().catch(()=>{})},15000)}
+function showAuth(){stopMemberRefresh();stopExamRefresh();$("authView").classList.remove("hidden");$("appView").classList.add("hidden");$("logoutBtn").classList.add("hidden")}
+function showApp(){$("authView").classList.add("hidden");$("appView").classList.remove("hidden");$("logoutBtn").classList.remove("hidden");$("sessionInfo").textContent=current.name;$("welcome").textContent=`Olá, ${current.name}`;$("roleValue").textContent=normalizeRole(current.role).toUpperCase();$("levelValue").textContent=current.level;renderExams();$("staffPanel").classList.toggle("hidden",!isTrainer());$("promotionPanel").classList.toggle("hidden",!isTrainer());if(isTrainer()){renderAdmin();renderQuestionBuilder("questionBuilder",Array.from({length:10},(_,i)=>defaultQuestion(i+1)));$("resultsPanel").classList.remove("hidden");$("passwordResetField").classList.toggle("hidden",!isOwner());$("resetPasswordBtn").classList.toggle("hidden",!isOwner());renderAllResults();renderUsers();startMemberRefresh()}else{$("resultsPanel").classList.add("hidden");stopMemberRefresh()}startExamRefresh()}
+window.addEventListener("focus",()=>{if(isTrainer())renderUsers();if(current)refreshExamsFromServer().catch(()=>{})});
 function hasCompleted(examId){
  return !!db.results.find(r=>r.userId===current.id&&r.examId===examId);
 }
@@ -127,20 +137,18 @@ function startExam(id){
 }
 function renderQuestion(){let q=currentExam.questions[qIndex];$("questionArea").innerHTML=`<div class="question"><strong>${qIndex+1}.</strong> ${esc(q.text)}</div><div class="options">${q.options.map((o,i)=>`<label class="option"><input type="radio" name="opt" value="${i}" ${answers[qIndex]===i?"checked":""}>${esc(o)}</label>`).join("")}</div>`;$("progress").textContent=`${qIndex+1} / ${currentExam.questions.length}`;$("prevBtn").classList.toggle("hidden",qIndex===0);$("nextBtn").classList.toggle("hidden",qIndex===currentExam.questions.length-1);$("finishBtn").classList.toggle("hidden",qIndex!==currentExam.questions.length-1)}
 function saveAnswer(required=false){let r=document.querySelector('input[name="opt"]:checked');if(!r){if(required)alert("Selecione uma alternativa antes de continuar.");return false}answers[qIndex]=Number(r.value);return true}
-function finishExam(){
+async function finishExam(){
  if(!currentExam||hasCompleted(currentExam.id)){
    alert("Esta prova já foi realizada por este membro.");
    return;
  }
  if(!saveAnswer(true))return;
- let correct=0;
- currentExam.questions.forEach((q,i)=>{if(answers[i]===q.answer)correct++});
- let errors=currentExam.questions.length-correct,score=correct*currentExam.points;
- db.results.push({id:crypto.randomUUID(),userId:current.id,examId:currentExam.id,correct,errors,score,date:new Date().toISOString()});
- save();
+ let result;
+ try{({result}=await api(`/exams/${encodeURIComponent(currentExam.id)}/grade`,"POST",{answers}))}catch(e){alert(e.message);return}
+ db.results=db.results.filter(r=>!(r.userId===current.id&&r.examId===currentExam.id));db.results.push(result);save();
  $("examPanel").classList.add("hidden");$("resultPanel").classList.remove("hidden");
- $("resultPanel").innerHTML=`<p class="eyebrow">RESULTADO</p><h3>${esc(currentExam.title)}</h3><div class="score">${score} pontos</div>
- <div class="result-grid"><div class="stat">Acertos<br><strong>${correct}</strong></div><div class="stat">Erros<br><strong>${errors}</strong></div><div class="stat">Questões<br><strong>${currentExam.questions.length}</strong></div><div class="stat">Level<br><strong>${currentExam.level}</strong></div></div>
+ $("resultPanel").innerHTML=`<p class="eyebrow">RESULTADO</p><h3>${esc(currentExam.title)}</h3><div class="score">${result.score} pontos</div>
+ <div class="result-grid"><div class="stat">Acertos<br><strong>${result.correct}</strong></div><div class="stat">Erros<br><strong>${result.errors}</strong></div><div class="stat">Questões<br><strong>${currentExam.questions.length}</strong></div><div class="stat">Level<br><strong>${currentExam.level}</strong></div></div>
  <div class="result-note">✓ Esta prova foi registrada como concluída. Você não poderá refazê-la, a menos que um Treinador ou Dono libere uma nova tentativa.</div><br><button class="primary" onclick="backHome()">Voltar às provas</button>`;
 }
 function backHome(){$("resultPanel").classList.add("hidden");$("memberPanel").classList.remove("hidden");showApp()}
@@ -172,15 +180,14 @@ function renderQuestionBuilder(containerId,questions){
      </label>`).join("")}
  </div>`).join("");
 }
-function createExam(){
+async function createExam(){
  if(!isTrainer())return;
  try{
    const qs=questionDataFromBuilder("questionBuilder");
-   db.exams.push({id:crypto.randomUUID(),title:$("newTitle").value.trim(),level:Number($("newLevel").value),points:Number($("newPoints").value),questions:qs,createdBy:current.id,published:true});
-   save();msg("staffMsg","Prova criada com 10 questões. As respostas corretas foram definidas pelo treinador/dono.");
+   await api("/exams","POST",{title:$("newTitle").value.trim(),level:Number($("newLevel").value),points:Number($("newPoints").value),questions:qs});
+   await refreshExamsFromServer();msg("staffMsg","Prova criada e publicada para todos os membros liberados pelo level.");
    $("examForm").reset();renderQuestionBuilder("questionBuilder",Array.from({length:10},(_,i)=>defaultQuestion(i+1)));
-   renderExams();renderAdmin();
- }catch(e){msg("staffMsg","Preencha as 10 questões, as alternativas A-D e marque uma resposta correta em cada questão.")}
+ }catch(e){msg("staffMsg",e?.message||"Preencha as 10 questões, as alternativas A-D e marque uma resposta correta em cada questão.")}
 }
 function renderAdmin(){
  $("adminExamList").innerHTML=db.exams.map(e=>{
@@ -193,13 +200,11 @@ function renderAdmin(){
    </article>`;
  }).join("");
 }
-function allowRetry(examId){
+async function allowRetry(examId){
  if(!isTrainer())return;
  const sel=$(`retry-${examId}`),userId=sel.value;
  if(!userId){alert("Selecione um membro.");return}
- db.results=db.results.filter(r=>!(r.examId===examId&&r.userId===userId));
- save();renderAdmin();renderExams();
- msg("staffMsg","Nova tentativa liberada para o membro selecionado.");
+ try{await api(`/exams/${encodeURIComponent(examId)}/results/${encodeURIComponent(userId)}`,"DELETE");await refreshExamsFromServer();msg("staffMsg","Nova tentativa liberada para o membro selecionado.")}catch(e){msg("staffMsg",e.message)}
 }
 function editExam(id){
  if(!isTrainer())return;
@@ -210,26 +215,22 @@ function editExam(id){
  window.scrollTo({top:$("editPanel").offsetTop-80,behavior:"smooth"});
 }
 function cancelEdit(){$("editPanel").classList.add("hidden")}
-function saveEditedExam(){
+async function saveEditedExam(){
  if(!isTrainer())return;
  try{
    const e=db.exams.find(x=>x.id===$("editId").value);if(!e)throw 1;
    const qs=questionDataFromBuilder("editQuestionBuilder");
-   e.title=$("editTitle").value.trim();e.level=Number($("editLevel").value);e.points=Number($("editPoints").value);e.questions=qs;e.published=true;
-   save();renderExams();renderAdmin();cancelEdit();msg("staffMsg","Prova alterada com sucesso. As respostas corretas continuam protegidas para membros.");
- }catch(e){msg("editMsg","Preencha as 10 questões e marque A, B, C ou D como correta em todas elas.")}
+   await api(`/exams/${encodeURIComponent(e.id)}`,"PUT",{title:$("editTitle").value.trim(),level:Number($("editLevel").value),points:Number($("editPoints").value),questions:qs});
+   await refreshExamsFromServer();cancelEdit();msg("staffMsg","Prova alterada com sucesso para todos os membros.");
+ }catch(e){msg("editMsg",e?.message||"Preencha as 10 questões e marque A, B, C ou D como correta em todas elas.")}
 }
-function removeExamAndResults(examId){
+async function removeExamAndResults(examId){
  if(!isTrainer())return;
  const exam=db.exams.find(x=>x.id===examId);if(!exam)return alert("Esta prova já foi removida.");
  const attempts=db.results.filter(x=>x.examId===examId).length;
  const detail=attempts===1?"1 resultado de aluno também será apagado.":`${attempts} resultados de alunos também serão apagados.`;
  if(!confirm(`Apagar a prova "${exam.title}"?\n\n${detail}\n\nEsta ação não pode ser desfeita.`))return;
- db.exams=db.exams.filter(x=>x.id!==examId);
- db.results=db.results.filter(x=>x.examId!==examId);
- save();
- renderExams();renderAdmin();renderAllResults();
- msg("staffMsg",`Prova removida com ${attempts} resultado(s) vinculado(s).`);
+ try{await api(`/exams/${encodeURIComponent(examId)}`,"DELETE");await refreshExamsFromServer();msg("staffMsg",`Prova removida com ${attempts} resultado(s) vinculado(s).`)}catch(e){msg("staffMsg",e.message)}
 }
 function deleteExam(id){removeExamAndResults(id)}
 function renderAllResults(){
@@ -242,7 +243,7 @@ function renderAllResults(){
 function renderResultsRows(filterId){
  if(!isTrainer())return;
  const rows=db.results.map(r=>({r,u:db.users.find(x=>x.id===r.userId),e:db.exams.find(x=>x.id===r.examId)})).filter(x=>!filterId||x.r.examId===filterId).sort((a,b)=>String(b.r.date).localeCompare(String(a.r.date)));
- $("resultsBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.u?.name||"Usuário removido")}</td><td>${esc(x.e?.title||"Prova removida")}</td><td>${x.e?.level??"-"}</td><td class="result-good">${x.r.correct}</td><td class="result-bad">${x.r.errors}</td><td>${x.r.score}</td><td>${new Date(x.r.date).toLocaleString("pt-BR")}</td><td><button class="ghost danger" onclick="deleteExamWithResults('${x.r.examId}')">Apagar prova</button></td></tr>`).join("")||`<tr><td colspan="8">Nenhum resultado para este filtro.</td></tr>`;
+ $("resultsBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.u?.name||x.r.userName||"Usuário removido")}</td><td>${esc(x.e?.title||x.r.examTitle||"Prova removida")}</td><td>${x.e?.level??x.r.examLevel??"-"}</td><td class="result-good">${x.r.correct}</td><td class="result-bad">${x.r.errors}</td><td>${x.r.score}</td><td>${new Date(x.r.date).toLocaleString("pt-BR")}</td><td><button class="ghost danger" onclick="deleteExamWithResults('${x.r.examId}')">Apagar prova</button></td></tr>`).join("")||`<tr><td colspan="8">Nenhum resultado para este filtro.</td></tr>`;
 }
 function deleteExamWithResults(examId){removeExamAndResults(examId)}
 async function renderUsers(){

@@ -5,7 +5,7 @@ INICIAR O SISTEMA:
 2. Abra a pasta do projeto em um terminal e execute: node server.js
 3. Acesse http://localhost:3000 no navegador. Não abra mais o index.html diretamente.
 
-O arquivo rng-provas.db é criado automaticamente na pasta do projeto. Ele centraliza nomes, e-mails, logins e cargos. Para que pessoas em dispositivos diferentes usem o mesmo banco, publique esta pasta em uma hospedagem que suporte Node.js e defina a porta disponibilizada pela hospedagem.
+O arquivo rng-provas.db é criado automaticamente na pasta do projeto. Ele centraliza nomes, e-mails, logins, cargos, provas e resultados. Para que pessoas em dispositivos diferentes usem o mesmo banco, publique esta pasta em uma hospedagem que suporte Node.js e defina a porta disponibilizada pela hospedagem.
 
 REGISTRO DE CONTAS:
 - Toda conta criada no cadastro é registrada centralmente com nome, e-mail e data/hora de cadastro.
@@ -26,6 +26,8 @@ RESULTADOS E PROVAS:
 - Cada membro faz uma prova uma vez, salvo liberação de nova tentativa.
 - Provas têm 10 questões e respostas A/B/C/D definidas por Treinador/Dono.
 - O membro precisa marcar uma alternativa para avançar ou finalizar a prova.
+- Uma prova criada ou alterada por Treinador/Dono é publicada no banco central e aparece automaticamente para todos os membros cujo level permite realizá-la.
+- Quando alguém termina uma prova, o resultado é salvo no banco central e aparece na área de resultados de Treinadores/Donos.
 
 COMO USAR OS CARGOS:
 1. Cadastros novos entram como MEMBRO automaticamente.
@@ -41,4 +43,4 @@ RECUPERAÇÃO DE SENHA:
 MIGRAÇÃO E LIMITES:
 - Na primeira abertura pelo servidor, contas deste navegador que já estavam salvas localmente são incluídas no banco.
 - Contas que só existem no localStorage de outros computadores/celulares não podem ser coletadas automaticamente; é necessário abrir o site uma vez nesses dispositivos para migrá-las ou pedir que essas pessoas façam login/cadastro novamente.
-- Provas e resultados continuam preservados no armazenamento local da versão original. O banco novo centraliza os usuários, logins e cargos.
+- Provas e resultados locais existentes são migrados automaticamente quando um Treinador ou Dono entra. Depois disso, provas e resultados ficam no banco central.

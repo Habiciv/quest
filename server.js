@@ -17,6 +17,16 @@ sql.exec(`CREATE TABLE IF NOT EXISTS sessions (
  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL,
  created_at TEXT NOT NULL
 )`);
+sql.exec(`CREATE TABLE IF NOT EXISTS exams (
+ id TEXT PRIMARY KEY, title TEXT NOT NULL, level INTEGER NOT NULL, points INTEGER NOT NULL,
+ questions_json TEXT NOT NULL, created_by TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+)`);
+sql.exec(`CREATE TABLE IF NOT EXISTS exam_results (
+ id TEXT PRIMARY KEY, exam_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ correct INTEGER NOT NULL, errors INTEGER NOT NULL, score INTEGER NOT NULL,
+ completed_at TEXT NOT NULL, UNIQUE(exam_id,user_id)
+)`);
 const json=(res,status,value,headers={})=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8",...headers});res.end(JSON.stringify(value))};
 const hash=pass=>crypto.scryptSync(pass,"rng-provas-password-v1",64).toString("hex");
 const tokenHash=token=>crypto.createHash("sha256").update(token).digest("hex");
@@ -24,6 +34,7 @@ const clean=row=>row&&({id:row.id,name:row.name,email:row.email,role:row.role,le
 const role=r=>["membro","treinador","dono"].includes(String(r).toLowerCase())?String(r).toLowerCase():"membro";
 const userById=id=>sql.prepare("SELECT * FROM users WHERE id=?").get(id);
 const userByEmail=email=>sql.prepare("SELECT * FROM users WHERE lower(email)=lower(?)").get(email);
+const examById=id=>sql.prepare("SELECT * FROM exams WHERE id=?").get(id);
 const recordMemberEvent=(userId,eventType,occurredAt=new Date().toISOString())=>sql.prepare("INSERT INTO member_events (id,user_id,event_type,occurred_at) VALUES (?,?,?,?)").run(crypto.randomUUID(),userId,eventType,occurredAt);
 const cookieValue=(req,name)=>String(req.headers.cookie||"").split(";").map(v=>v.trim()).find(v=>v.startsWith(`${name}=`))?.slice(name.length+1);
 function startSession(userId){
@@ -45,6 +56,28 @@ function saveUser({id=crypto.randomUUID(),name,email,pass,level=1,role:requested
  if(existing)return clean(existing);
  sql.prepare("INSERT INTO users (id,name,email,password_hash,role,level,created_at,last_login,login_count) VALUES (?,?,?,?,?,?,?,?,?)").run(id,name,email.toLowerCase(),hash(pass),userRole,owner?100:Number(level)||1,createdAt,lastLogin,Number(loginCount)||0);
  return clean(userById(id));
+}
+function validExam(data){
+ const title=String(data?.title||"").trim(),level=Number(data?.level),points=Number(data?.points),rawQuestions=Array.isArray(data?.questions)?data.questions:[];
+ if(!title||title.length>160||!Number.isInteger(level)||level<1||level>100||!Number.isInteger(points)||points<1||points>100000||rawQuestions.length!==10)return null;
+ const questions=[];
+ for(let i=0;i<rawQuestions.length;i++){
+   const raw=rawQuestions[i]||{},text=String(raw.text||"").trim(),options=Array.isArray(raw.options)?raw.options.map(option=>String(option||"").trim()):[],answer=Number(raw.answer);
+   if(!text||text.length>1000||options.length!==4||options.some(option=>!option||option.length>500)||!Number.isInteger(answer)||answer<0||answer>3)return null;
+   questions.push({number:i+1,text,options,answer});
+ }
+ return {title,level,points,questions};
+}
+function examClean(row,includeAnswers){
+ if(!row)return null;let questions=[];try{questions=JSON.parse(row.questions_json)}catch{}
+ if(!includeAnswers)questions=questions.map(({answer,...question})=>question);
+ return {id:row.id,title:row.title,level:row.level,points:row.points,questions,createdBy:row.created_by,published:Boolean(row.published),createdAt:row.created_at,updatedAt:row.updated_at};
+}
+const cleanResult=row=>row&&({id:row.id,userId:row.user_id,examId:row.exam_id,correct:row.correct,errors:row.errors,score:row.score,date:row.completed_at,userName:row.user_name,examTitle:row.exam_title,examLevel:row.exam_level});
+const resultRowsFor=actor=>sql.prepare(["treinador","dono"].includes(actor.role)?"SELECT r.*,u.name AS user_name,e.title AS exam_title,e.level AS exam_level FROM exam_results r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN exams e ON e.id=r.exam_id ORDER BY r.completed_at DESC":"SELECT r.*,u.name AS user_name,e.title AS exam_title,e.level AS exam_level FROM exam_results r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN exams e ON e.id=r.exam_id WHERE r.user_id=? ORDER BY r.completed_at DESC").all(...(["treinador","dono"].includes(actor.role)?[]:[actor.id]));
+function insertExam({id=crypto.randomUUID(),title,level,points,questions,createdBy,published=true}){
+ const now=new Date().toISOString();sql.prepare("INSERT INTO exams (id,title,level,points,questions_json,created_by,published,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)").run(id,title,level,points,JSON.stringify(questions),createdBy,published?1:0,now,now);
+ return examById(id);
 }
 async function api(req,res,url){
  let data;try{data=await body(req)}catch{return json(res,400,{error:"Dados inválidos."})}
@@ -82,6 +115,58 @@ async function api(req,res,url){
      }
    }
    return json(res,200,{ok:true});
+ }
+ if(req.method==="GET"&&url.pathname==="/api/exams"){
+   const actor=sessionUser(req);if(!actor)return json(res,401,{error:"Faça login para acessar as provas."});
+   const canManage=["treinador","dono"].includes(actor.role),rows=sql.prepare(canManage?"SELECT * FROM exams ORDER BY created_at DESC":"SELECT * FROM exams WHERE published=1 ORDER BY created_at DESC").all();
+   return json(res,200,{exams:rows.map(row=>examClean(row,canManage)),results:resultRowsFor(actor).map(cleanResult)});
+ }
+ if(req.method==="POST"&&url.pathname==="/api/exams/import"){
+   const actor=sessionUser(req);if(!actor||!["treinador","dono"].includes(actor.role))return json(res,403,{error:"Acesso restrito."});
+   for(const source of Array.isArray(data.exams)?data.exams:[]){
+     const exam=validExam(source),id=typeof source?.id==="string"&&source.id?source.id:crypto.randomUUID();
+     if(exam&&!examById(id))insertExam({...exam,id,createdBy:actor.id,published:source.published!==false});
+   }
+   for(const source of Array.isArray(data.results)?data.results:[]){
+     const examId=String(source?.examId||""),userId=String(source?.userId||""),correct=Number(source?.correct),errors=Number(source?.errors),score=Number(source?.score);
+     if(examById(examId)&&userById(userId)&&Number.isInteger(correct)&&Number.isInteger(errors)&&Number.isFinite(score)&&!sql.prepare("SELECT 1 FROM exam_results WHERE exam_id=? AND user_id=?").get(examId,userId))sql.prepare("INSERT INTO exam_results (id,exam_id,user_id,correct,errors,score,completed_at) VALUES (?,?,?,?,?,?,?)").run(typeof source.id==="string"&&source.id?source.id:crypto.randomUUID(),examId,userId,correct,errors,score,typeof source.date==="string"?source.date:new Date().toISOString());
+   }
+   return json(res,200,{ok:true});
+ }
+ if(req.method==="POST"&&url.pathname==="/api/exams"){
+   const actor=sessionUser(req),exam=validExam(data);if(!actor||!["treinador","dono"].includes(actor.role))return json(res,403,{error:"Acesso restrito."});
+   if(!exam)return json(res,400,{error:"Preencha nome, level, valor e as 10 questões corretamente."});
+   return json(res,201,{exam:examClean(insertExam({...exam,createdBy:actor.id}),true)});
+ }
+ const gradeMatch=url.pathname.match(/^\/api\/exams\/([^/]+)\/grade$/);
+ if(req.method==="POST"&&gradeMatch){
+   const actor=sessionUser(req),target=examById(decodeURIComponent(gradeMatch[1])),canManage=actor&&["treinador","dono"].includes(actor.role);
+   if(!actor||!target||(!canManage&&(!target.published||Number(actor.level)<Number(target.level))))return json(res,403,{error:"Esta prova não está disponível para sua conta."});
+   if(sql.prepare("SELECT 1 FROM exam_results WHERE exam_id=? AND user_id=?").get(target.id,actor.id))return json(res,409,{error:"Esta prova já foi realizada por esta pessoa."});
+   let questions=[];try{questions=JSON.parse(target.questions_json)}catch{}
+   const answers=Array.isArray(data.answers)?data.answers:[];
+   if(questions.length!==10||answers.length!==questions.length||answers.some(answer=>!Number.isInteger(Number(answer))||Number(answer)<0||Number(answer)>3))return json(res,400,{error:"Responda todas as questões antes de finalizar."});
+   const correct=questions.reduce((total,question,index)=>total+(Number(answers[index])===Number(question.answer)?1:0),0),errors=questions.length-correct;
+   const result={id:crypto.randomUUID(),examId:target.id,userId:actor.id,correct,errors,score:correct*Number(target.points),date:new Date().toISOString()};
+   sql.prepare("INSERT INTO exam_results (id,exam_id,user_id,correct,errors,score,completed_at) VALUES (?,?,?,?,?,?,?)").run(result.id,result.examId,result.userId,result.correct,result.errors,result.score,result.date);
+   return json(res,201,{result});
+ }
+ const examMatch=url.pathname.match(/^\/api\/exams\/([^/]+)$/);
+ if(req.method==="PUT"&&examMatch){
+   const actor=sessionUser(req),target=examById(decodeURIComponent(examMatch[1])),exam=validExam(data);if(!actor||!["treinador","dono"].includes(actor.role)||!target)return json(res,403,{error:"Acesso restrito."});
+   if(!exam)return json(res,400,{error:"Preencha nome, level, valor e as 10 questões corretamente."});
+   sql.prepare("UPDATE exams SET title=?,level=?,points=?,questions_json=?,published=1,updated_at=? WHERE id=?").run(exam.title,exam.level,exam.points,JSON.stringify(exam.questions),new Date().toISOString(),target.id);
+   return json(res,200,{exam:examClean(examById(target.id),true)});
+ }
+ if(req.method==="DELETE"&&examMatch){
+   const actor=sessionUser(req),target=examById(decodeURIComponent(examMatch[1]));if(!actor||!["treinador","dono"].includes(actor.role)||!target)return json(res,403,{error:"Acesso restrito."});
+   sql.prepare("DELETE FROM exam_results WHERE exam_id=?").run(target.id);sql.prepare("DELETE FROM exams WHERE id=?").run(target.id);return json(res,200,{ok:true});
+ }
+ const retryMatch=url.pathname.match(/^\/api\/exams\/([^/]+)\/results\/([^/]+)$/);
+ if(req.method==="DELETE"&&retryMatch){
+   const actor=sessionUser(req),exam=examById(decodeURIComponent(retryMatch[1])),user=userById(decodeURIComponent(retryMatch[2]));
+   if(!actor||!exam||!user||!["treinador","dono"].includes(actor.role))return json(res,403,{error:"Acesso restrito."});
+   sql.prepare("DELETE FROM exam_results WHERE exam_id=? AND user_id=?").run(exam.id,user.id);return json(res,200,{ok:true});
  }
  if(req.method==="GET"&&url.pathname==="/api/users"){
    const actor=sessionUser(req);if(!actor||!["treinador","dono"].includes(actor.role))return json(res,403,{error:"Acesso restrito."});
