@@ -1,4 +1,6 @@
 const $=id=>document.getElementById(id),STORE="rng_provas_v2",SESSION="rng_provas_session",OWNER_EMAIL="lf1105111@gmail.com";
+const ROLES=["membro","treinador","dono"];
+const API="/api";
 const seed=[{id:"seed1",title:"Prova de Exemplo — Level 1",level:1,points:10,questions:[
 {text:"Pergunta 1: objetivo do sistema?",options:["Avaliar treinamentos","Alterar level","Apagar cadastros","Nenhuma"],answer:0},
 {text:"Pergunta 2: quem pode criar provas?",options:["Membro","Treinador ou Dono","Visitante","Ninguém"],answer:1},
@@ -11,24 +13,58 @@ const seed=[{id:"seed1",title:"Prova de Exemplo — Level 1",level:1,points:10,q
 {text:"Pergunta 9: o que é contabilizado?",options:["Acertos, erros e pontos","Somente nome","Somente level","Nada"],answer:0},
 {text:"Pergunta 10: qual é o total obrigatório de questões?",options:["6","8","10","12"],answer:2}
 ]}];
-let db=JSON.parse(localStorage.getItem(STORE)||"null")||{users:[],exams:seed,results:[]},current=JSON.parse(localStorage.getItem(SESSION)||"null"),currentExam=null,answers=[],qIndex=0;
+function readJSON(key){try{return JSON.parse(localStorage.getItem(key)||"null")}catch{return null}}
+function loadDatabase(){
+ const stored=readJSON(STORE);
+ // Compatibilidade com a chave usada por versões mais antigas do protótipo.
+ const legacy=readJSON("rng_provas");
+ const data=stored||legacy||{};
+ return {
+   users:Array.isArray(data.users)?data.users:[],
+   exams:Array.isArray(data.exams)&&data.exams.length?data.exams:seed,
+   results:Array.isArray(data.results)?data.results:[]
+ };
+}
+let db=loadDatabase(),current=readJSON(SESSION),currentExam=null,answers=[],qIndex=0;
 function save(){localStorage.setItem(STORE,JSON.stringify(db))}
-function normalizeRole(r){return String(r||"membro").toLowerCase()}
+function normalizeRole(r){const role=String(r||"membro").toLowerCase();return ROLES.includes(role)?role:"membro"}
+function roleLabel(r){return normalizeRole(r).toUpperCase()}
 function isOwner(){return current&&normalizeRole(current.role)==="dono"}
 function isTrainer(){return current&&["treinador","dono"].includes(normalizeRole(current.role))}
-function ensureOwner(){let u=db.users.find(x=>x.email===OWNER_EMAIL);if(u){u.role="dono";u.level=Math.max(100,Number(u.level)||1);save()}return u}
+function ensureOwner(){let u=db.users.find(x=>String(x.email||"").toLowerCase()===OWNER_EMAIL);if(u){u.role="dono";u.level=Math.max(100,Number(u.level)||1);save()}return u}
 function normalizeUsers(){
  let changed=false;
  db.users.forEach(u=>{
+   if(!u.id){u.id=crypto.randomUUID();changed=true}
+   if(!u.name){u.name="Usuário sem nome";changed=true}
+   if(!u.email){u.email=`sem-email-${u.id}@local`;changed=true}
    if(!u.createdAt){u.createdAt=new Date().toISOString();changed=true}
    if(!Number.isFinite(Number(u.loginCount))) {u.loginCount=0;changed=true}
    if(u.lastLogin===undefined){u.lastLogin=null;changed=true}
-   if(!u.role){u.role="membro";changed=true}
+   const role=normalizeRole(u.role);if(u.role!==role){u.role=role;changed=true}
    if(!u.level){u.level=1;changed=true}
  });
  if(changed)save();
 }
-function init(){ensureOwner();normalizeUsers();bind();current?showApp():showAuth()}
+function refreshCurrent(){
+ if(!current)return;
+ const user=db.users.find(u=>u.id===current.id)||db.users.find(u=>String(u.email||"").toLowerCase()===String(current.email||"").toLowerCase());
+ if(!user){current=null;localStorage.removeItem(SESSION);return}
+ current={...user};localStorage.setItem(SESSION,JSON.stringify(current));
+}
+async function api(path,method="GET",data){
+ const options={method,headers:{"Content-Type":"application/json"}};if(data)options.body=JSON.stringify(data);
+ const response=await fetch(API+path,options);const result=await response.json();if(!response.ok)throw new Error(result.error||"Não foi possível acessar o banco de dados.");return result;
+}
+async function importLocalUsers(){
+ // Migra contas desta versão local para o banco na primeira abertura pelo servidor.
+ await api("/users/import","POST",{users:db.users.filter(u=>u.name&&u.email&&u.pass)});
+}
+async function init(){
+ normalizeUsers();ensureOwner();
+ try{await importLocalUsers()}catch{console.warn("Banco indisponível. Inicie o servidor para usar cadastros centralizados.")}
+ refreshCurrent();bind();current?showApp():showAuth()
+}
 function bind(){
  document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
  $("loginForm").onsubmit=e=>{e.preventDefault();login()};$("registerForm").onsubmit=e=>{e.preventDefault();register()};
@@ -38,8 +74,14 @@ function bind(){
  $("editExamForm").onsubmit=e=>{e.preventDefault();saveEditedExam()};$("cancelEditBtn").onclick=()=>cancelEdit();
 }
 function switchTab(t){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===t));$("loginForm").classList.toggle("hidden",t!=="login");$("registerForm").classList.toggle("hidden",t!=="register")}
-function register(){let name=$("regName").value.trim(),email=$("regEmail").value.trim().toLowerCase(),pass=$("regPass").value;if(db.users.some(u=>u.email===email))return msg("registerMsg","E-mail já cadastrado.");let u={id:crypto.randomUUID(),name,email,pass,level:1,role:"membro",createdAt:new Date().toISOString(),lastLogin:new Date().toISOString(),loginCount:1};db.users.push(u);save();current={...u};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}
-function login(){let id=$("loginUser").value.trim().toLowerCase(),pass=$("loginPass").value,u=db.users.find(x=>(x.email.toLowerCase()===id||x.name.toLowerCase()===id)&&x.pass===pass);if(id===OWNER_EMAIL&&!u){u={id:crypto.randomUUID(),name:"Dono Principal",email:OWNER_EMAIL,pass,level:100,role:"dono"};db.users.push(u);save()}if(!u)return msg("loginMsg","Usuário/e-mail ou senha incorretos.");if(u.email===OWNER_EMAIL){u.role="dono";u.level=100}u.lastLogin=new Date().toISOString();u.loginCount=Number(u.loginCount||0)+1;save();current={...u};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}
+async function register(){
+ const name=$("regName").value.trim(),email=$("regEmail").value.trim().toLowerCase(),pass=$("regPass").value;
+ try{const {user}=await api("/auth/register","POST",{name,email,pass});db.users=db.users.filter(u=>u.id!==user.id&&String(u.email||"").toLowerCase()!==user.email);db.users.push(user);save();current={...user};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}catch(e){msg("registerMsg",e.message)}
+}
+async function login(){
+ const login=$("loginUser").value.trim(),pass=$("loginPass").value;
+ try{const {user}=await api("/auth/login","POST",{login,pass});const i=db.users.findIndex(u=>u.id===user.id||String(u.email||"").toLowerCase()===user.email);if(i>=0)db.users[i]=user;else db.users.push(user);save();current={...user};localStorage.setItem(SESSION,JSON.stringify(current));showApp()}catch(e){msg("loginMsg",e.message)}
+}
 function logout(){current=null;localStorage.removeItem(SESSION);showAuth()}
 function msg(id,t){$(id).textContent=t}
 function showAuth(){$("authView").classList.remove("hidden");$("appView").classList.add("hidden");$("logoutBtn").classList.add("hidden")}
@@ -162,7 +204,19 @@ function saveEditedExam(){
    save();renderExams();renderAdmin();cancelEdit();msg("staffMsg","Prova alterada com sucesso. As respostas corretas continuam protegidas para membros.");
  }catch(e){msg("editMsg","Preencha as 10 questões e marque A, B, C ou D como correta em todas elas.")}
 }
-function deleteExam(id){if(!isTrainer()||!confirm("Excluir esta prova?"))return;db.exams=db.exams.filter(e=>e.id!==id);save();renderExams();renderAdmin()}
+function removeExamAndResults(examId){
+ if(!isTrainer())return;
+ const exam=db.exams.find(x=>x.id===examId);if(!exam)return alert("Esta prova já foi removida.");
+ const attempts=db.results.filter(x=>x.examId===examId).length;
+ const detail=attempts===1?"1 resultado de aluno também será apagado.":`${attempts} resultados de alunos também serão apagados.`;
+ if(!confirm(`Apagar a prova "${exam.title}"?\n\n${detail}\n\nEsta ação não pode ser desfeita.`))return;
+ db.exams=db.exams.filter(x=>x.id!==examId);
+ db.results=db.results.filter(x=>x.examId!==examId);
+ save();
+ renderExams();renderAdmin();renderAllResults();
+ msg("staffMsg",`Prova removida com ${attempts} resultado(s) vinculado(s).`);
+}
+function deleteExam(id){removeExamAndResults(id)}
 function renderAllResults(){
  if(!isTrainer())return;
  const rows=db.results.map(r=>({r,u:db.users.find(x=>x.id===r.userId),e:db.exams.find(x=>x.id===r.examId)}));
@@ -175,30 +229,27 @@ function renderResultsRows(filterId){
  const rows=db.results.map(r=>({r,u:db.users.find(x=>x.id===r.userId),e:db.exams.find(x=>x.id===r.examId)})).filter(x=>!filterId||x.r.examId===filterId).sort((a,b)=>String(b.r.date).localeCompare(String(a.r.date)));
  $("resultsBody").innerHTML=rows.map(x=>`<tr><td>${esc(x.u?.name||"Usuário removido")}</td><td>${esc(x.e?.title||"Prova removida")}</td><td>${x.e?.level??"-"}</td><td class="result-good">${x.r.correct}</td><td class="result-bad">${x.r.errors}</td><td>${x.r.score}</td><td>${new Date(x.r.date).toLocaleString("pt-BR")}</td><td><button class="ghost danger" onclick="deleteExamWithResults('${x.r.examId}')">Apagar prova</button></td></tr>`).join("")||`<tr><td colspan="8">Nenhum resultado para este filtro.</td></tr>`;
 }
-function deleteExamWithResults(examId){
+function deleteExamWithResults(examId){removeExamAndResults(examId)}
+async function renderUsers(){
  if(!isTrainer())return;
- const e=db.exams.find(x=>x.id===examId);if(!e)return;
- if(!confirm(`Apagar a prova "${e.title}" e todos os resultados dela?`))return;
- db.exams=db.exams.filter(x=>x.id!==examId);db.results=db.results.filter(x=>x.examId!==examId);save();renderExams();renderAdmin();renderAllResults();
-}
-function renderUsers(){
- if(!isTrainer())return;
- const users=[...db.users].sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ let users;
+ try{users=(await api(`/users?actorId=${encodeURIComponent(current.id)}`)).users;users.forEach(user=>{const i=db.users.findIndex(u=>u.id===user.id||String(u.email||"").toLowerCase()===user.email);if(i>=0)db.users[i]={...db.users[i],...user};else db.users.push(user)});save()}catch(e){msg("promotionMsg",e.message);return}
  $("promoteUser").innerHTML=users.length?users.map(u=>`<option value="${u.id}">${esc(u.name)} — ${esc(u.email)} — ${normalizeRole(u.role)}</option>`).join(""):"<option value=''>Nenhuma conta cadastrada</option>";
  $("promoteRole").innerHTML=isOwner()?`<option value="membro">Membro</option><option value="treinador">Treinador</option><option value="dono">Dono</option>`:`<option value="treinador">Treinador</option>`;
- $("accountCount").textContent=`${users.length} conta(s) identificada(s)`;
+ const loggedIn=users.filter(u=>u.lastLogin).length;
+ $("accountCount").textContent=`${users.length} pessoa(s) cadastrada(s) · ${loggedIn} já acessou/acessaram`;
  $("userList").innerHTML=users.map(u=>{
    const loginText=u.lastLogin?`Último login: ${new Date(u.lastLogin).toLocaleString("pt-BR")} · ${Number(u.loginCount||0)} login(s)`:"Ainda não fez login";
    return `<div class="user-row"><div class="user-meta"><strong>${esc(u.name)}</strong><span class="user-email">${esc(u.email)}</span><span class="user-login">${loginText} · Level ${Number(u.level||1)}</span></div><b class="user-role">${normalizeRole(u.role).toUpperCase()}</b></div>`;
  }).join("");
 }
-function promote(){
+async function promote(){
  if(!isTrainer())return;
  const u=db.users.find(x=>x.id===$("promoteUser").value),r=$("promoteRole").value;if(!u)return;
  if(u.email===OWNER_EMAIL)return msg("promotionMsg","O Dono Principal não pode ter o cargo alterado.");
  if(!isOwner()&&r!=="treinador")return msg("promotionMsg","Treinador só pode dar o cargo de Treinador.");
  if(!isOwner()&&normalizeRole(u.role)==="dono")return msg("promotionMsg","Treinador não pode alterar um Dono.");
- u.role=r;if(r==="dono")u.level=100;save();renderUsers();msg("promotionMsg",`Cargo de ${u.name} alterado para ${r}.`);
+ try{const {user}=await api(`/users/${encodeURIComponent(u.id)}/role`,"PUT",{actorId:current.id,role:r});Object.assign(u,user);save();refreshCurrent();await renderUsers();msg("promotionMsg",`Cargo de ${u.name} alterado para ${roleLabel(user.role)}.`)}catch(e){msg("promotionMsg",e.message)}
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]))}
 init();
