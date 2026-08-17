@@ -13,6 +13,7 @@ REGISTRO DE CONTAS:
 - Todo login é registrado separadamente, com data/hora do último login, contador de logins e um evento na tabela central `member_events`.
 - A aba Gestão de Cargos mostra o contador central de membros, a data de cadastro e o último login de cada conta, inclusive contas que ainda não fizeram login.
 - As áreas de gestão usam uma sessão protegida do servidor. Fechar a sessão impede novas alterações de cargo até que a pessoa faça login novamente.
+- Enquanto um Treinador ou Dono estiver na gestão, a lista de membros é atualizada automaticamente e também ao voltar para a aba do sistema.
 - Treinador e Dono podem selecionar qualquer conta da lista para aplicar cargo, respeitando as permissões:
   * Treinador -> somente Treinador.
   * Dono -> Membro, Treinador ou Dono.
@@ -24,12 +25,18 @@ RESULTADOS E PROVAS:
 - É possível apagar uma prova e seus resultados pela área de resultados.
 - Cada membro faz uma prova uma vez, salvo liberação de nova tentativa.
 - Provas têm 10 questões e respostas A/B/C/D definidas por Treinador/Dono.
+- O membro precisa marcar uma alternativa para avançar ou finalizar a prova.
 
 COMO USAR OS CARGOS:
 1. Cadastros novos entram como MEMBRO automaticamente.
 2. Entre com a conta do Dono Principal. Donos podem atribuir MEMBRO, TREINADOR ou DONO em Gestão de Cargos.
 3. TREINADORES só podem conceder TREINADOR e não podem alterar um DONO.
 4. MEMBROS não veem nem acessam as áreas restritas.
+
+RECUPERAÇÃO DE SENHA:
+1. Quando um membro esquecer a senha, o Dono entra em Gestão de Cargos.
+2. Seleciona a pessoa, informa uma senha temporária e usa o botão "Redefinir senha".
+3. A senha anterior deixa de funcionar imediatamente. O membro entra usando a senha temporária.
 
 MIGRAÇÃO E LIMITES:
 - Na primeira abertura pelo servidor, contas deste navegador que já estavam salvas localmente são incluídas no banco.

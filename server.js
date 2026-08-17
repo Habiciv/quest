@@ -98,6 +98,18 @@ async function api(req,res,url){
    sql.prepare("UPDATE users SET role=?, level=CASE WHEN ?='dono' THEN 100 ELSE level END WHERE id=?").run(next,next,target.id);
    return json(res,200,{user:clean(userById(target.id))});
  }
+ const resetMatch=url.pathname.match(/^\/api\/users\/([^/]+)\/password$/);
+ if(req.method==="PUT"&&resetMatch){
+   const actor=sessionUser(req),target=userById(decodeURIComponent(resetMatch[1])),newPass=String(data.newPass||"");
+   if(!actor||actor.role!=="dono"||!target)return json(res,403,{error:"Apenas o Dono pode redefinir senhas."});
+   if(target.role==="dono"&&target.id!==actor.id)return json(res,403,{error:"Um Dono só pode redefinir a própria senha."});
+   if(newPass.length<4)return json(res,400,{error:"A nova senha precisa ter pelo menos 4 caracteres."});
+   sql.prepare("UPDATE users SET password_hash=? WHERE id=?").run(hash(newPass),target.id);
+   sql.prepare("DELETE FROM sessions WHERE user_id=?").run(target.id);
+   // Quando o próprio Dono troca a senha, ele continua conectado com uma sessão nova.
+   const headers=target.id===actor.id?sessionHeaders(startSession(target.id)):{};
+   return json(res,200,{user:clean(userById(target.id))},headers);
+ }
  return json(res,404,{error:"Rota não encontrada."});
 }
 const types={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8"};

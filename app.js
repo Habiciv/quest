@@ -25,7 +25,7 @@ function loadDatabase(){
    results:Array.isArray(data.results)?data.results:[]
  };
 }
-let db=loadDatabase(),current=readJSON(SESSION),currentExam=null,answers=[],qIndex=0;
+let db=loadDatabase(),current=readJSON(SESSION),currentExam=null,answers=[],qIndex=0,userRefreshTimer=null;
 function save(){localStorage.setItem(STORE,JSON.stringify(db))}
 function normalizeRole(r){const role=String(r||"membro").toLowerCase();return ROLES.includes(role)?role:"membro"}
 function roleLabel(r){return normalizeRole(r).toUpperCase()}
@@ -57,7 +57,8 @@ async function api(path,method="GET",data){
 }
 async function importLocalUsers(){
  // Migra contas desta versão local para o banco na primeira abertura pelo servidor.
- await api("/users/import","POST",{users:db.users.filter(u=>u.name&&u.email&&u.pass)});
+ const legacyUsers=db.users.map(u=>({...u,pass:u.pass||u.password||u.senha})).filter(u=>u.name&&u.email&&u.pass);
+ await api("/users/import","POST",{users:legacyUsers});
 }
 function syncUser(user){
  const i=db.users.findIndex(u=>u.id===user.id||String(u.email||"").toLowerCase()===String(user.email||"").toLowerCase());
@@ -77,8 +78,8 @@ function bind(){
  document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
  $("loginForm").onsubmit=e=>{e.preventDefault();login()};$("registerForm").onsubmit=e=>{e.preventDefault();register()};
  $("logoutBtn").onclick=logout;$("backBtn").onclick=hideExam;$("prevBtn").onclick=()=>{if(qIndex){saveAnswer();qIndex--;renderQuestion()}};
- $("nextBtn").onclick=()=>{saveAnswer();qIndex++;renderQuestion()};$("finishBtn").onclick=finishExam;
- $("examForm").onsubmit=e=>{e.preventDefault();createExam()};$("promotionForm").onsubmit=e=>{e.preventDefault();promote()};
+ $("nextBtn").onclick=()=>{if(saveAnswer(true)){qIndex++;renderQuestion()}};$("finishBtn").onclick=finishExam;
+ $("examForm").onsubmit=e=>{e.preventDefault();createExam()};$("promotionForm").onsubmit=e=>{e.preventDefault();promote()};$("resetPasswordBtn").onclick=resetMemberPassword;
  $("editExamForm").onsubmit=e=>{e.preventDefault();saveEditedExam()};$("cancelEditBtn").onclick=()=>cancelEdit();
 }
 function switchTab(t){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===t));$("loginForm").classList.toggle("hidden",t!=="login");$("registerForm").classList.toggle("hidden",t!=="register")}
@@ -92,8 +93,11 @@ async function login(){
 }
 async function logout(){try{await api("/auth/logout","POST")}catch{}current=null;localStorage.removeItem(SESSION);showAuth()}
 function msg(id,t){$(id).textContent=t}
-function showAuth(){$("authView").classList.remove("hidden");$("appView").classList.add("hidden");$("logoutBtn").classList.add("hidden")}
-function showApp(){$("authView").classList.add("hidden");$("appView").classList.remove("hidden");$("logoutBtn").classList.remove("hidden");$("sessionInfo").textContent=current.name;$("welcome").textContent=`Olá, ${current.name}`;$("roleValue").textContent=normalizeRole(current.role).toUpperCase();$("levelValue").textContent=current.level;renderExams();$("staffPanel").classList.toggle("hidden",!isTrainer());$("promotionPanel").classList.toggle("hidden",!isTrainer());if(isTrainer()){renderAdmin();renderQuestionBuilder("questionBuilder",Array.from({length:10},(_,i)=>defaultQuestion(i+1)));$("resultsPanel").classList.remove("hidden");renderAllResults();renderUsers()}else $("resultsPanel").classList.add("hidden")}
+function stopMemberRefresh(){if(userRefreshTimer){clearInterval(userRefreshTimer);userRefreshTimer=null}}
+function startMemberRefresh(){if(userRefreshTimer)return;userRefreshTimer=setInterval(()=>{if(isTrainer())renderUsers()},15000)}
+function showAuth(){stopMemberRefresh();$("authView").classList.remove("hidden");$("appView").classList.add("hidden");$("logoutBtn").classList.add("hidden")}
+function showApp(){$("authView").classList.add("hidden");$("appView").classList.remove("hidden");$("logoutBtn").classList.remove("hidden");$("sessionInfo").textContent=current.name;$("welcome").textContent=`Olá, ${current.name}`;$("roleValue").textContent=normalizeRole(current.role).toUpperCase();$("levelValue").textContent=current.level;renderExams();$("staffPanel").classList.toggle("hidden",!isTrainer());$("promotionPanel").classList.toggle("hidden",!isTrainer());if(isTrainer()){renderAdmin();renderQuestionBuilder("questionBuilder",Array.from({length:10},(_,i)=>defaultQuestion(i+1)));$("resultsPanel").classList.remove("hidden");$("passwordResetField").classList.toggle("hidden",!isOwner());$("resetPasswordBtn").classList.toggle("hidden",!isOwner());renderAllResults();renderUsers();startMemberRefresh()}else{$("resultsPanel").classList.add("hidden");stopMemberRefresh()}}
+window.addEventListener("focus",()=>{if(isTrainer())renderUsers()});
 function hasCompleted(examId){
  return !!db.results.find(r=>r.userId===current.id&&r.examId===examId);
 }
@@ -122,13 +126,13 @@ function startExam(id){
  $("examPanel").classList.remove("hidden");$("examTitle").textContent=currentExam.title;$("examLevel").textContent="LEVEL "+currentExam.level;renderQuestion();
 }
 function renderQuestion(){let q=currentExam.questions[qIndex];$("questionArea").innerHTML=`<div class="question"><strong>${qIndex+1}.</strong> ${esc(q.text)}</div><div class="options">${q.options.map((o,i)=>`<label class="option"><input type="radio" name="opt" value="${i}" ${answers[qIndex]===i?"checked":""}>${esc(o)}</label>`).join("")}</div>`;$("progress").textContent=`${qIndex+1} / ${currentExam.questions.length}`;$("prevBtn").classList.toggle("hidden",qIndex===0);$("nextBtn").classList.toggle("hidden",qIndex===currentExam.questions.length-1);$("finishBtn").classList.toggle("hidden",qIndex!==currentExam.questions.length-1)}
-function saveAnswer(){let r=document.querySelector('input[name="opt"]:checked');if(r)answers[qIndex]=Number(r.value)}
+function saveAnswer(required=false){let r=document.querySelector('input[name="opt"]:checked');if(!r){if(required)alert("Selecione uma alternativa antes de continuar.");return false}answers[qIndex]=Number(r.value);return true}
 function finishExam(){
  if(!currentExam||hasCompleted(currentExam.id)){
    alert("Esta prova já foi realizada por este membro.");
    return;
  }
- saveAnswer();
+ if(!saveAnswer(true))return;
  let correct=0;
  currentExam.questions.forEach((q,i)=>{if(answers[i]===q.answer)correct++});
  let errors=currentExam.questions.length-correct,score=correct*currentExam.points;
@@ -263,6 +267,14 @@ async function promote(){
  if(!isOwner()&&r!=="treinador")return msg("promotionMsg","Treinador só pode dar o cargo de Treinador.");
  if(!isOwner()&&normalizeRole(u.role)==="dono")return msg("promotionMsg","Treinador não pode alterar um Dono.");
  try{const {user}=await api(`/users/${encodeURIComponent(u.id)}/role`,"PUT",{role:r});Object.assign(u,user);save();if(current.id===user.id)syncUser(user);await renderUsers();msg("promotionMsg",`Cargo de ${u.name} alterado para ${roleLabel(user.role)}.`)}catch(e){msg("promotionMsg",e.message)}
+}
+async function resetMemberPassword(){
+ if(!isOwner())return;
+ const u=db.users.find(x=>x.id===$("promoteUser").value),newPass=$("resetPass").value;
+ if(!u)return msg("promotionMsg","Selecione a pessoa que precisa recuperar o acesso.");
+ if(newPass.length<4)return msg("promotionMsg","Defina uma senha temporária com pelo menos 4 caracteres.");
+ if(!confirm(`Redefinir a senha de ${u.name}? A pessoa precisará entrar com a nova senha.`))return;
+ try{const {user}=await api(`/users/${encodeURIComponent(u.id)}/password`,"PUT",{newPass});$("resetPass").value="";if(current.id===user.id)syncUser(user);msg("promotionMsg",`Senha de ${u.name} redefinida. Informe a nova senha temporária para a pessoa.`)}catch(e){msg("promotionMsg",e.message)}
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]))}
 init();
