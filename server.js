@@ -1,7 +1,8 @@
 // Servidor sem dependências externas: Node.js 22+ (inclui node:sqlite).
-const http=require("node:http"),fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
+const http=require("node:http"),fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),tls=require("node:tls");
 const {DatabaseSync}=require("node:sqlite");
 const PORT=Number(process.env.PORT||3000),ROOT=__dirname,OWNER_EMAIL="lf1105111@gmail.com",SESSION_TTL_MS=1000*60*60*12;
+const SMTP_HOST=process.env.SMTP_HOST||"smtp.gmail.com",SMTP_PORT=Number(process.env.SMTP_PORT||465),SMTP_USER=process.env.SMTP_USER||process.env.GMAIL_USER||"",SMTP_PASS=process.env.SMTP_PASS||process.env.GMAIL_APP_PASSWORD||"";
 const sql=new DatabaseSync(process.env.RNG_DB_PATH||path.join(ROOT,"rng-provas.db"));
 sql.exec(`CREATE TABLE IF NOT EXISTS users (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
@@ -27,9 +28,14 @@ sql.exec(`CREATE TABLE IF NOT EXISTS exam_results (
  correct INTEGER NOT NULL, errors INTEGER NOT NULL, score INTEGER NOT NULL,
  completed_at TEXT NOT NULL, UNIQUE(exam_id,user_id)
 )`);
+sql.exec(`CREATE TABLE IF NOT EXISTS password_reset_codes (
+ email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL,
+ requested_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+)`);
 const json=(res,status,value,headers={})=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8",...headers});res.end(JSON.stringify(value))};
 const hash=pass=>crypto.scryptSync(pass,"rng-provas-password-v1",64).toString("hex");
 const tokenHash=token=>crypto.createHash("sha256").update(token).digest("hex");
+const resetCodeHash=(email,code)=>crypto.createHash("sha256").update(`${String(email).toLowerCase()}|${code}|rng-password-reset-v1`).digest("hex");
 const clean=row=>row&&({id:row.id,name:row.name,email:row.email,role:row.role,level:row.level,createdAt:row.created_at,lastLogin:row.last_login,loginCount:row.login_count});
 const role=r=>["membro","treinador","dono"].includes(String(r).toLowerCase())?String(r).toLowerCase():"membro";
 const userById=id=>sql.prepare("SELECT * FROM users WHERE id=?").get(id);
@@ -49,6 +55,23 @@ function sessionUser(req){
  const token=cookieValue(req,"rng_session");if(!token)return null;
  const session=sql.prepare("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>? ").get(tokenHash(token),new Date().toISOString());
  return session&&userById(session.user_id);
+}
+const emailIsValid=email=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email||""));
+const mailIsConfigured=()=>Boolean(SMTP_USER&&SMTP_PASS&&SMTP_PORT===465);
+function smtpResponse(socket){return new Promise((resolve,reject)=>{let buffer="";const cleanup=()=>{socket.off("data",onData);socket.off("error",onError)};const onError=error=>{cleanup();reject(error)};const onData=chunk=>{buffer+=chunk.toString("utf8");const lines=buffer.trimEnd().split(/\r?\n/),last=lines[lines.length-1];if(/^\d{3} /.test(last)){cleanup();resolve({code:Number(last.slice(0,3)),text:buffer})}};socket.on("data",onData);socket.once("error",onError)})}
+async function smtpCommand(socket,command,accepted=[250]){socket.write(`${command}\r\n`);const response=await smtpResponse(socket);if(!accepted.includes(response.code))throw new Error(`Servidor de e-mail recusou a solicitação (${response.code}).`);return response}
+async function sendResetEmail(to,code){
+ if(!mailIsConfigured())throw new Error("Envio de e-mail não configurado.");
+ const socket=tls.connect({host:SMTP_HOST,port:SMTP_PORT,servername:SMTP_HOST});socket.setTimeout(15000,()=>socket.destroy(new Error("Tempo esgotado ao enviar e-mail.")));
+ try{
+   await new Promise((resolve,reject)=>{socket.once("secureConnect",resolve);socket.once("error",reject)});
+   const greeting=await smtpResponse(socket);if(greeting.code!==220)throw new Error("Não foi possível conectar ao servidor de e-mail.");
+   await smtpCommand(socket,"EHLO rng-sistema");await smtpCommand(socket,"AUTH LOGIN",[334]);await smtpCommand(socket,Buffer.from(SMTP_USER).toString("base64"),[334]);await smtpCommand(socket,Buffer.from(SMTP_PASS).toString("base64"),[235]);
+   await smtpCommand(socket,`MAIL FROM:<${SMTP_USER}>`);await smtpCommand(socket,`RCPT TO:<${to}>`);await smtpCommand(socket,"DATA",[354]);
+   const message=`To: ${to}\r\nFrom: RNG Sistema de Provas <${SMTP_USER}>\r\nSubject: Codigo para redefinir sua senha RNG\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nSeu codigo de recuperacao e: ${code}\r\n\r\nEle expira em 15 minutos. Se voce nao solicitou a troca, ignore este e-mail.\r\n`;
+   socket.write(`${message.replace(/\n/g,"\r\n").replace(/\r\r\n/g,"\r\n")}\r\n.\r\n`);const accepted=await smtpResponse(socket);if(accepted.code!==250)throw new Error("O servidor de e-mail não aceitou a mensagem.");
+   socket.end("QUIT\r\n");
+ }catch(error){socket.destroy();throw error}
 }
 function body(req){return new Promise((resolve,reject)=>{let text="",tooLarge=false;req.on("data",c=>{if(tooLarge)return;text+=c;if(text.length>1e6){tooLarge=true;reject(new Error("Payload excede o limite."))}});req.on("end",()=>{if(tooLarge)return;try{resolve(text?JSON.parse(text):{})}catch{reject(new Error("JSON inválido."))}});req.on("error",reject)})}
 function saveUser({id=crypto.randomUUID(),name,email,pass,level=1,role:requested="membro",createdAt=new Date().toISOString(),lastLogin=null,loginCount=0}){
@@ -96,6 +119,31 @@ async function api(req,res,url){
    if(!row||actual.length!==candidate.length||!crypto.timingSafeEqual(actual,candidate))return json(res,401,{error:"Usuário/e-mail ou senha incorretos."});
    const now=new Date().toISOString();sql.prepare("UPDATE users SET last_login=?, login_count=login_count+1 WHERE id=?").run(now,row.id);recordMemberEvent(row.id,"login",now);
    return json(res,200,{user:clean(userById(row.id))},sessionHeaders(startSession(row.id)));
+ }
+ if(req.method==="POST"&&url.pathname==="/api/auth/password-reset/request"){
+   const email=String(data.email||"").trim().toLowerCase();
+   if(!emailIsValid(email))return json(res,400,{error:"Informe um e-mail válido."});
+   if(!mailIsConfigured())return json(res,503,{error:"A recuperação por e-mail ainda não foi configurada no servidor."});
+   const user=userByEmail(email);if(!user)return json(res,200,{ok:true,message:"Se existir uma conta com este e-mail, o código será enviado."});
+   const now=Date.now(),existing=sql.prepare("SELECT requested_at FROM password_reset_codes WHERE email=?").get(email);
+   if(existing&&now-Date.parse(existing.requested_at)<60000)return json(res,429,{error:"Aguarde um minuto antes de solicitar outro código."});
+   const code=String(crypto.randomInt(100000,1000000)),requestedAt=new Date(now).toISOString(),expiresAt=new Date(now+15*60*1000).toISOString();
+   sql.prepare("INSERT OR REPLACE INTO password_reset_codes (email,code_hash,expires_at,requested_at,attempts) VALUES (?,?,?,?,0)").run(email,resetCodeHash(email,code),expiresAt,requestedAt);
+   try{await sendResetEmail(email,code)}catch(error){sql.prepare("DELETE FROM password_reset_codes WHERE email=?").run(email);console.error("Falha ao enviar código de recuperação:",error.message);return json(res,502,{error:"Não foi possível enviar o código agora. Tente novamente mais tarde."})}
+   return json(res,200,{ok:true,message:"Se existir uma conta com este e-mail, o código será enviado."});
+ }
+ if(req.method==="POST"&&url.pathname==="/api/auth/password-reset/confirm"){
+   const email=String(data.email||"").trim().toLowerCase(),code=String(data.code||"").trim(),newPass=String(data.newPass||"");
+   if(!emailIsValid(email)||!/^\d{6}$/.test(code)||newPass.length<4)return json(res,400,{error:"Informe e-mail, código de 6 dígitos e uma senha com pelo menos 4 caracteres."});
+   const stored=sql.prepare("SELECT * FROM password_reset_codes WHERE email=?").get(email),now=new Date().toISOString();
+   if(!stored||stored.expires_at<=now){if(stored)sql.prepare("DELETE FROM password_reset_codes WHERE email=?").run(email);return json(res,400,{error:"Código inválido ou expirado. Solicite outro código."})}
+   if(stored.code_hash!==resetCodeHash(email,code)){
+     const attempts=Number(stored.attempts)+1;if(attempts>=5)sql.prepare("DELETE FROM password_reset_codes WHERE email=?").run(email);else sql.prepare("UPDATE password_reset_codes SET attempts=? WHERE email=?").run(attempts,email);
+     return json(res,400,{error:"Código inválido ou expirado. Solicite outro código."});
+   }
+   const user=userByEmail(email);if(!user)return json(res,400,{error:"Código inválido ou expirado. Solicite outro código."});
+   sql.prepare("UPDATE users SET password_hash=? WHERE id=?").run(hash(newPass),user.id);sql.prepare("DELETE FROM sessions WHERE user_id=?").run(user.id);sql.prepare("DELETE FROM password_reset_codes WHERE email=?").run(email);
+   return json(res,200,{ok:true,message:"Senha alterada com sucesso. Agora faça login."});
  }
  if(req.method==="GET"&&url.pathname==="/api/auth/me"){
    const user=sessionUser(req);if(!user)return json(res,401,{error:"Sessão não encontrada. Faça login novamente."});

@@ -36,9 +36,17 @@ COMO USAR OS CARGOS:
 4. MEMBROS não veem nem acessam as áreas restritas.
 
 RECUPERAÇÃO DE SENHA:
-1. Quando um membro esquecer a senha, o Dono entra em Gestão de Cargos.
-2. Seleciona a pessoa, informa uma senha temporária e usa o botão "Redefinir senha".
-3. A senha anterior deixa de funcionar imediatamente. O membro entra usando a senha temporária.
+1. Na página inicial, a pessoa abre a aba "Recuperar senha", informa o Gmail cadastrado e recebe um código de 6 dígitos.
+2. O código expira em 15 minutos e só pode ser tentado 5 vezes. Depois de validado, a senha anterior deixa de funcionar imediatamente.
+3. Como alternativa, o Dono pode entrar em Gestão de Cargos, selecionar a pessoa, informar uma senha temporária e usar "Redefinir senha".
+
+CONFIGURAR O ENVIO PELO GMAIL:
+1. Na conta Gmail que enviará os códigos, ative a verificação em duas etapas e crie uma "Senha de app".
+2. Antes de iniciar o servidor, defina as variáveis de ambiente. No PowerShell:
+   $env:GMAIL_USER="seu-gmail@gmail.com"
+   $env:GMAIL_APP_PASSWORD="sua-senha-de-app"
+   node server.js
+3. Não coloque a senha de app dentro dos arquivos do projeto e não a compartilhe. Sem essas variáveis o sistema mostra que a recuperação por e-mail ainda não foi configurada.
 
 MIGRAÇÃO E LIMITES:
 - Na primeira abertura pelo servidor, contas deste navegador que já estavam salvas localmente são incluídas no banco.

@@ -4,13 +4,15 @@
 <title>RNG — Sistema de Provas</title><link rel="stylesheet" href="styles.css"></head>
 <body>
 <div class="dragon-bg">🐉</div>
+<div id="mouseGlow" aria-hidden="true"></div>
 <header class="topbar"><div class="brand"><span>RNG</span><small>SISTEMA DE PROVAS</small></div><div id="sessionInfo"></div><button id="logoutBtn" class="ghost hidden">Sair</button></header>
 <main>
 <section id="authView" class="auth-grid">
 <div class="hero"><div class="dragon">🐉</div><h1>Provas RNG</h1><p>Avaliações controladas por treinadores e donos.</p><div class="features"><span>🔒 Acesso por level</span><span>✓ Acertos e erros</span><span>👑 Permissões</span></div></div>
-<div class="card auth-card"><div class="tabs"><button class="tab active" data-tab="login">Entrar</button><button class="tab" data-tab="register">Cadastrar</button></div>
+<div class="card auth-card"><div class="tabs"><button class="tab active" data-tab="login">Entrar</button><button class="tab" data-tab="register">Cadastrar</button><button class="tab" data-tab="recovery">Recuperar senha</button></div>
 <form id="loginForm"><label>Usuário ou e-mail<input id="loginUser" required></label><label>Senha<input id="loginPass" type="password" required></label><button class="primary">Entrar</button><p id="loginMsg" class="msg"></p></form>
 <form id="registerForm" class="hidden"><label>Nome<input id="regName" required></label><label>E-mail<input id="regEmail" type="email" required></label><label>Senha<input id="regPass" type="password" minlength="4" required></label><button class="primary">Criar cadastro</button><p class="hint">Todo cadastro novo entra automaticamente como <b>MEMBRO</b>. O level será integrado ao RNG original posteriormente.</p><p id="registerMsg" class="msg"></p></form>
+<form id="recoveryForm" class="hidden"><p class="hint">Informe seu Gmail cadastrado. Enviaremos um código para criar uma nova senha.</p><label>Gmail cadastrado<input id="recoveryEmail" type="email" autocomplete="email" required></label><button id="sendRecoveryCodeBtn" class="primary">Enviar código</button><div id="recoveryConfirmFields" class="hidden"><label>Código recebido<input id="recoveryCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label><label>Nova senha<input id="recoveryPass" type="password" minlength="4" autocomplete="new-password"></label><button type="button" id="confirmRecoveryBtn" class="primary">Redefinir senha</button></div><p id="recoveryMsg" class="msg"></p></form>
 </div></section>
 <section id="appView" class="hidden">
 <div class="dashboard-head"><div><p class="eyebrow">CENTRO DE AVALIAÇÃO</p><h2 id="welcome"></h2></div><div><span class="role-badge" id="roleValue"></span> <span class="level-badge">LEVEL <strong id="levelValue">1</strong></span></div></div>

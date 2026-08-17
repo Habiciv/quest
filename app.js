@@ -76,7 +76,7 @@ async function restoreSession(){
  const {user}=await api("/auth/me");syncUser(user);
 }
 async function init(){
- normalizeUsers();bind();
+ normalizeUsers();bind();setupVisualEffects();
  try{await importLocalUsers()}catch{console.warn("Banco indisponível. Inicie o servidor para usar cadastros centralizados.")}
  try{await restoreSession()}catch{current=null;localStorage.removeItem(SESSION)}
  if(current){try{await importLocalExams();await refreshExamsFromServer(false)}catch{console.warn("Não foi possível sincronizar as provas agora.")}}
@@ -85,12 +85,20 @@ async function init(){
 function bind(){
  document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
  $("loginForm").onsubmit=e=>{e.preventDefault();login()};$("registerForm").onsubmit=e=>{e.preventDefault();register()};
+ $("recoveryForm").onsubmit=e=>{e.preventDefault();requestPasswordReset()};$("confirmRecoveryBtn").onclick=confirmPasswordReset;
  $("logoutBtn").onclick=logout;$("backBtn").onclick=hideExam;$("prevBtn").onclick=()=>{if(qIndex){saveAnswer();qIndex--;renderQuestion()}};
  $("nextBtn").onclick=()=>{if(saveAnswer(true)){qIndex++;renderQuestion()}};$("finishBtn").onclick=finishExam;
  $("examForm").onsubmit=e=>{e.preventDefault();createExam()};$("promotionForm").onsubmit=e=>{e.preventDefault();promote()};$("resetPasswordBtn").onclick=resetMemberPassword;
  $("editExamForm").onsubmit=e=>{e.preventDefault();saveEditedExam()};$("cancelEditBtn").onclick=()=>cancelEdit();
 }
-function switchTab(t){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===t));$("loginForm").classList.toggle("hidden",t!=="login");$("registerForm").classList.toggle("hidden",t!=="register")}
+function setupVisualEffects(){
+ const glow=$("mouseGlow"),reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches,canHover=window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+ if(reduced||!canHover){glow?.remove();return}
+ let lastSpark=0;
+ window.addEventListener("pointermove",event=>{glow.style.left=`${event.clientX}px`;glow.style.top=`${event.clientY}px`;const now=performance.now();if(now-lastSpark<42)return;lastSpark=now;const spark=document.createElement("i");spark.className="mouse-spark";spark.style.left=`${event.clientX}px`;spark.style.top=`${event.clientY}px`;spark.style.setProperty("--spark-x",`${(Math.random()-.5)*42}px`);spark.style.setProperty("--spark-y",`${(Math.random()-.5)*42}px`);document.body.appendChild(spark);spark.addEventListener("animationend",()=>spark.remove(),{once:true})});
+ window.addEventListener("pointerdown",event=>{const ripple=document.createElement("i");ripple.className="mouse-ripple";ripple.style.left=`${event.clientX}px`;ripple.style.top=`${event.clientY}px`;document.body.appendChild(ripple);ripple.addEventListener("animationend",()=>ripple.remove(),{once:true})});
+}
+function switchTab(t){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===t));$("loginForm").classList.toggle("hidden",t!=="login");$("registerForm").classList.toggle("hidden",t!=="register");$("recoveryForm").classList.toggle("hidden",t!=="recovery");const card=document.querySelector(".auth-card");card.classList.remove("tab-swap");requestAnimationFrame(()=>card.classList.add("tab-swap"))}
 async function register(){
  const name=$("regName").value.trim(),email=$("regEmail").value.trim().toLowerCase(),pass=$("regPass").value;
  try{const {user}=await api("/auth/register","POST",{name,email,pass});syncUser(user);await refreshExamsFromServer(false);$("registerForm").reset();msg("registerMsg","");showApp()}catch(e){msg("registerMsg",e.message)}
@@ -98,6 +106,14 @@ async function register(){
 async function login(){
  const login=$("loginUser").value.trim(),pass=$("loginPass").value;
  try{const {user}=await api("/auth/login","POST",{login,pass});syncUser(user);await importLocalExams();await refreshExamsFromServer(false);$("loginForm").reset();msg("loginMsg","");showApp()}catch(e){msg("loginMsg",e.message)}
+}
+async function requestPasswordReset(){
+ const email=$("recoveryEmail").value.trim().toLowerCase();
+ try{const result=await api("/auth/password-reset/request","POST",{email});$("recoveryConfirmFields").classList.remove("hidden");msg("recoveryMsg",result.message||"Código enviado. Verifique seu Gmail.");$("recoveryCode").focus()}catch(e){msg("recoveryMsg",e.message)}
+}
+async function confirmPasswordReset(){
+ const email=$("recoveryEmail").value.trim().toLowerCase(),code=$("recoveryCode").value.trim(),newPass=$("recoveryPass").value;
+ try{const result=await api("/auth/password-reset/confirm","POST",{email,code,newPass});$("recoveryForm").reset();$("recoveryConfirmFields").classList.add("hidden");switchTab("login");$("loginUser").value=email;msg("loginMsg",result.message||"Senha alterada. Faça login.")}catch(e){msg("recoveryMsg",e.message)}
 }
 async function logout(){try{await api("/auth/logout","POST")}catch{}current=null;localStorage.removeItem(SESSION);showAuth()}
 function msg(id,t){$(id).textContent=t}
