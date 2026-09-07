@@ -2,6 +2,10 @@
 
 Site com tema vermelho e preto, animações, canais, chamadas de voz para até 10 participantes e compartilhamento de tela.
 
+## Pacote com build incluído
+
+Esta versão inclui a interface compilada em dist/ e o servidor compilado em server/room.mjs. O Dockerfile usa esses arquivos diretamente, sem instalar dependências no Railway. Envie também essas pastas ao GitHub. Ao editar o código da interface ou server/room.ts, execute pnpm build e envie os arquivos compilados atualizados.
+
 ## Publicar pelo GitHub
 
 1. Extraia o ZIP e envie **o conteúdo da pasta** para um repositório seu no GitHub. O `Dockerfile`, `railway.json` e `package.json` devem ficar na raiz do repositório.
@@ -55,3 +59,4 @@ As conexões de voz e tela são diretas entre participantes (WebRTC), com servid
 - Volume persistente: https://docs.railway.com/volumes
 
 Não há credenciais ou dados do site original neste pacote.
+

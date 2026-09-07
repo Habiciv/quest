@@ -3,5 +3,4 @@ node_modules
 .openai
 .env*
 data
-dist
 *.zip
